@@ -30,7 +30,6 @@ SocksPolicy reject *
 # socks5h:// / --socks5-hostname. Comment out if an app only connects
 # to literal IPs and you've confirmed that's intended.
 SafeSocks 1
-TestSocks 1
  
 ## ---- DNS over Tor, for apps that don't support proxies ----
 DNSPort 0.0.0.0:5353

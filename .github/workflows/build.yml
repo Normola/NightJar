@@ -1,0 +1,90 @@
+# Build and verify every image on native amd64 and arm64 runners, using the
+# same build.ps1 as locally: leak-prevention unit tests, image builds and all
+# offline checks (every check container runs with --network none).
+#
+# Images are published to GHCR only for version tags (v*) or a manual run,
+# and only after their architecture's checks have passed. Nothing here runs
+# Tor or contacts a target.
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build and verify (${{ matrix.arch }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tests, build and offline checks
+        shell: pwsh
+        run: ./build.ps1 -Engine docker -NoCache -Python python3
+
+      - name: Push this architecture's images
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          reg="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for pair in tor-gateway:1=nightjar-tor zaptor-zap:1=nightjar-zap zaptor-ids:1=nightjar-ids; do
+            dst="$reg/${pair#*=}:sha-${GITHUB_SHA::12}-$ARCH"
+            docker tag "${pair%%=*}" "$dst"
+            docker push --quiet "$dst"
+          done
+          docker logout ghcr.io
+
+  publish:
+    name: publish multi-arch tags
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Combine amd64 + arm64 and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          reg="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          sha="sha-${GITHUB_SHA::12}"
+          tags=(-t "PLACEHOLDER:$sha" -t "PLACEHOLDER:latest")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tags+=(-t "PLACEHOLDER:${GITHUB_REF_NAME}"); fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "### Published images (pull by digest)" >> "$GITHUB_STEP_SUMMARY"
+          for img in nightjar-tor nightjar-zap nightjar-ids; do
+            base="$reg/$img"
+            docker buildx imagetools create "${tags[@]/PLACEHOLDER/$base}" "$base:$sha-amd64" "$base:$sha-arm64"
+            digest=$(docker buildx imagetools inspect "$base:$sha" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            echo "- \`$base@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+          docker logout ghcr.io

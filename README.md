@@ -168,6 +168,22 @@ The checks run inside the images with `--network none`, so they can't send any t
 - the browser fingerprint self-test passes;
 - every IDS rule fires on synthetic leak traffic and stays silent on normal Tor traffic.
 
+## CI and prebuilt images
+
+[.github/workflows/build.yml](.github/workflows/build.yml) runs `build.ps1` on native amd64 and arm64 runners for every push and pull request. That's the unit tests, the image builds and every offline check.
+
+**When images are published:** only for a version tag (`git tag v1.0.0 && git push --tags`) or a manual run (Actions → build → Run workflow), and only after that architecture's checks pass. They go to GitHub's container registry as multi-arch images:
+
+```
+ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/nightjar-ids
+```
+
+**Using them:**
+- Each run's summary lists the digests. Pull by digest, not `latest`, so you get exactly what was checked.
+- Pass the image to the run scripts: `.\run.ps1 -Image ghcr.io/<owner>/nightjar-tor@sha256:...`. The same `-Image` option works for `zap\run.ps1` and `ids\run.ps1`.
+- New packages start private. Make them public under the package's settings on GitHub if you want to pull without logging in.
+- Pulling goes over your normal connection, not Tor. That's fine under CLAUDE.md, since it isn't runtime traffic.
+
 ## Components
 
 - **Gateway** (this folder): Tor client, direct or through obfs4 bridges. Start it with `run.ps1`.

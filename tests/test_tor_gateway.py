@@ -62,6 +62,12 @@ class TorrcRole(unittest.TestCase):
     def test_no_transparent_proxy_unless_intended(self):
         self.assertNotIn("TransPort", self.d, "TransPort enabled; review routing before allowing")
 
+    def test_no_per_connection_logging(self):
+        # TestSocks logs a line for every SOCKS connection: a timestamped
+        # activity record in the on-disk container log. The IDS (sid 9100005)
+        # covers what it was for.
+        self.assertNotIn("1", self.d.get("TestSocks", []))
+
     def test_avoid_disk_writes(self):
         self.assertEqual(self.d.get("AvoidDiskWrites"), ["1"])
 
