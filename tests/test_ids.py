@@ -221,6 +221,7 @@ exit 0
         b.mkdir()
         for name, body in (("suricata", cls.STUB_SURICATA), ("ip", cls.STUB_IP)):
             (b / name).write_text(body, encoding="utf-8", newline="\n")
+            (b / name).chmod(0o755)  # Linux needs the exec bit, or the real command runs instead
         for dev in ("lo", "eth0", "eth1"):
             (cls.tmp / "net" / dev).mkdir(parents=True)
         src = read("ids/entrypoint.sh")

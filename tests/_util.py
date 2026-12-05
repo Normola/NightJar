@@ -89,6 +89,7 @@ class EntrypointRunner:
             'exit "${STUB_RC:-0}"\n',
             encoding="utf-8", newline="\n",
         )
+        stub.chmod(0o755)  # Linux needs the exec bit; Windows ignores it
         self.seed = self.tmp / "seed"
         (self.seed / ".ZAP" / "policies").mkdir(parents=True)
         (self.seed / ".ZAP" / "policies" / "Default Policy.policy").write_text("<policy/>", encoding="utf-8")

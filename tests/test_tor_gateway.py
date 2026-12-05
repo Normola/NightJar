@@ -158,6 +158,7 @@ class GatewayEntrypoint(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="zaptor-gw-test-"))
         (cls.tmp / "bin").mkdir()
         (cls.tmp / "bin" / "tor").write_text('#!/bin/sh\necho "TOR $*"\n', encoding="utf-8", newline="\n")
+        (cls.tmp / "bin" / "tor").chmod(0o755)  # Linux needs the exec bit
         src = read("tor-entrypoint.sh")
         old = "GEN=/run/tor/bridges.conf"
         if old not in src:
