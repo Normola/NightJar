@@ -148,8 +148,10 @@ class RepoHygiene(unittest.TestCase):
                     vals.add(out.stdout.strip())
             except Exception:
                 pass
-        # Ignore generic values that would match everywhere.
-        return {v for v in vals if len(v) >= 4 and v.lower() not in ("root", "user", "admin", "localhost", "workgroup", "zap")}
+        # Ignore generic values that would match everywhere. "runner" is the
+        # account name on GitHub's CI machines, and a word the workflow uses.
+        return {v for v in vals if len(v) >= 4 and v.lower() not in
+                ("root", "user", "admin", "localhost", "workgroup", "zap", "runner")}
 
     def test_no_local_identity_in_repo(self):
         # Whole-word match; the failure message deliberately never prints the
