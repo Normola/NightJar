@@ -1,0 +1,83 @@
+# ZAP behind the Tor gateway. Headless (daemon / automation only), non-root.
+#
+# Fail-closed design, four independent layers:
+#   1. ZAP config: network.connection.socksProxy.* -> gateway, remote DNS on.
+#   2. JVM:  -DsocksProxyHost/Port force SOCKS even if ZAP config is changed.
+#   3. DNS:  container resolver points at nothing, so local lookups fail.
+#   4. Net:  container lives only on an --internal network (no route out).
+#
+# Pin to a digest once you've pulled it:  ghcr.io/zaproxy/zaproxy:stable@sha256:...
+ARG ZAP_IMAGE=ghcr.io/zaproxy/zaproxy:stable
+FROM ${ZAP_IMAGE}
+
+# Remove add-ons that leak on their own:
+#   ascanrulesBeta = rule 10107 (HTTPoxy) sends every local interface IP to
+#                    the target in a Proxy: header; rule 90028 sends CONNECT
+#                    (local DNS). Not bundled by default; removed in case an
+#                    update pulled it in.
+#   invoke         = runs external programs that bypass the proxy
+# NOT removed: oast. ascanrules has a hard dependency on it, so without it
+# every active scan rule silently fails to load. It is neutralised in
+# entrypoint.sh instead (no external service, callback address = 127.0.0.1).
+# NOT removed: callhome. ZAP 2.17 refuses to start without it ("mandatory
+# add-on"). Its telemetry and update checks are off via -silent plus
+# callhome.tel.enabled=false / start.* = false; anything that still slipped
+# through would go via HttpSender (Tor), with a per-container random ID.
+RUN rm -f /zap/plugin/ascanrulesBeta-*.zap /zap/plugin/invoke-*.zap \
+ && rm -rf /home/zap/.ZAP/plugin/ascanrulesBeta-* /home/zap/.ZAP/plugin/invoke-*
+
+# Firefox (used by AJAX spider, DOM XSS rule, browser auth) gets hardened
+# default prefs for every profile Selenium creates: Tor Browser UA, no WebRTC,
+# no telemetry/safebrowsing/captive-portal/DoH/prefetch background traffic.
+USER root
+COPY --chown=root:root --chmod=0644 firefox-zaptor.js /tmp/firefox-zaptor.js
+RUN set -e; ff=$(dirname "$(readlink -f "$(command -v firefox-esr || command -v firefox)")"); \
+    test -d "$ff" || { echo "Firefox not found; refusing to build without hardened prefs" >&2; exit 1; }; \
+    mkdir -p "$ff/defaults/pref"; mv /tmp/firefox-zaptor.js "$ff/defaults/pref/zaptor.js"; \
+    echo "Firefox prefs installed in $ff/defaults/pref"
+# Browser fingerprint self-test (run by build.ps1 with --network none).
+COPY --chown=root:root --chmod=0644 checks/fingerprint.html /opt/zaptor-checks/fingerprint.html
+COPY --chown=root:root --chmod=0755 checks/fp-check.sh /opt/zaptor-checks/fp-check.sh
+# At runtime $HOME is an empty RAM tmpfs. Keep a copy of the image's home
+# (default scan policies, scripts) for entrypoint.sh to seed it from.
+RUN cp -a /home/zap /opt/zaptor-home
+USER zap
+
+# Neutral identity: no host timezone, locale or language leaks into requests
+# or reports.
+ENV TZ=UTC \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    # Must equal what the image's Firefox reports under resistFingerprinting
+    # (RFP ignores general.useragent.override and reports Linux + the real ESR
+    # version), so ZAP's own requests and the browser's look like ONE client.
+    # build.ps1's fingerprint self-test fails the build if they drift (e.g.
+    # after a Firefox ESR update) and prints the value to use.
+    ZAP_USER_AGENT="Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0" \
+    # Gateway is addressed by IP so ZAP never needs DNS for anything.
+    TOR_SOCKS_HOST=172.30.99.2 \
+    TOR_SOCKS_PORT=9050 \
+    # SOCKS username -> separate Tor circuits from other tools (IsolateSOCKSAuth).
+    TOR_SOCKS_USER=zap \
+    # ZAP API/proxy port. Deliberately not 8080: ZAP does a local DNS lookup of
+    # any target whose port equals its own proxy port (recursion check).
+    ZAP_PORT=58431 \
+    # Selenium Manager is a native binary that ignores Java proxy settings.
+    SE_OFFLINE=true \
+    SE_AVOID_STATS=true
+
+COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/zaptor-entrypoint.sh
+
+USER zap
+WORKDIR /zap
+
+# ZAP API / proxy, reachable from the internal network only.
+# Do NOT publish it to the host with -p.
+EXPOSE 58431
+
+# Local-only check; makes no outbound request.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+  CMD curl --silent --output /dev/null --fail "http://127.0.0.1:${ZAP_PORT}/" || exit 1
+
+ENTRYPOINT ["/usr/local/bin/zaptor-entrypoint.sh"]
+CMD ["daemon"]

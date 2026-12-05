@@ -1,0 +1,63 @@
+# ZAPTOR leak-detection rules (Suricata 8).
+#
+# These are tripwires for traffic that tries to get around Tor, not a general
+# IDS rule set. The sensor sits in the Tor gateway's network namespace, so it
+# sees two sides:
+#   internal  clients (ZAP) <-> gateway on zaptor-int      vars: $CLIENTS, $GW
+#   external  gateway <-> the outside network              var:  $GW_EXT
+#
+# Every sid here must have a case in ids/checks/make_pcap.py that triggers it;
+# the unit tests and build.ps1 enforce this. Each rule reports at most once
+# per 5 minutes so a stuck tool can't flood the log.
+
+# --- Internal side ----------------------------------------------------------
+
+alert tcp $CLIENTS any -> $GW !$TOR_CLIENT_PORTS (msg:"ZAPTOR client TCP to the gateway on a port that is not Tor's SOCKS/DNS"; flow:to_server; flags:S,12; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100001; rev:1;)
+
+alert udp $CLIENTS any -> $GW !5353 (msg:"ZAPTOR client UDP to the gateway outside DNSPort (e.g. plain DNS on 53)"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100002; rev:1;)
+
+alert ip $CLIENTS any -> !$GW any (msg:"ZAPTOR client traffic not addressed to the gateway (broadcast, multicast or stray route)"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100003; rev:1;)
+
+# The zaptor-int bridge inside the WSL VM has IPv6 link-local on and sends
+# multicast-listener reports and router/neighbour solicitations. They come
+# from a random MAC, stay on the bridge, and can't be turned off without
+# changing the VM, so these exact messages are let through. Any other IPv6
+# (including link-local mDNS/LLMNR) still alerts.
+pass icmp [fe80::/10] any -> [ff02::/16] any (msg:"ZAPTOR bridge MLD query/report/done or router solicitation"; itype:129<>134; sid:9100901; rev:1;)
+pass icmp [fe80::/10,::] any -> [ff02::/16] any (msg:"ZAPTOR bridge neighbour solicitation (DAD)"; itype:135; sid:9100902; rev:1;)
+pass icmp [fe80::/10,::] any -> [ff02::/16] any (msg:"ZAPTOR bridge MLDv2 report"; itype:143; sid:9100903; rev:1;)
+
+alert ip [::/0] any -> any any (msg:"ZAPTOR IPv6 packet (the Tor path is IPv4 only)"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100004; rev:1;)
+
+# CONNECT whose address type is not 3 (hostname): the client resolved the name
+# itself, outside Tor (SafeSocks rejects it, but the lookup already happened).
+# Also fires when the target really is an IP literal.
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR SOCKS5 CONNECT with an IP address instead of a hostname (local DNS lookup?)"; flow:to_server,established; dsize:<40; content:"|05 01 00|"; depth:3; byte_test:1,!=,3,3; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100005; rev:1;)
+
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR SOCKS4 request (cannot carry remote DNS safely, use SOCKS5)"; flow:to_server,established; dsize:>8; content:"|04 01|"; depth:2; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100006; rev:1;)
+
+# Plaintext identity markers inside the SOCKS stream. Only visible for http://
+# targets; HTTPS is encrypted before it reaches the gateway.
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR Windows/WSL user-profile path in outgoing traffic"; flow:to_server,established; content:"users"; nocase; pcre:"/(?:[a-z]:[\\\/]|\/mnt\/[a-z]\/)users[\\\/]/i"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100007; rev:1;)
+
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR Proxy: request header (HTTPoxy probe sends local addresses to the target)"; flow:to_server,established; content:"|0d 0a|Proxy|3a|"; nocase; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100008; rev:1;)
+
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR X-ZAP-Scan-ID header (scan rule IDs injected into requests)"; flow:to_server,established; content:"X-ZAP-Scan-ID|3a|"; nocase; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100009; rev:1;)
+
+alert tcp $CLIENTS any -> $GW 9050 (msg:"ZAPTOR HeadlessChrome User-Agent (browser not using the hardened Firefox)"; flow:to_server,established; content:"HeadlessChrome"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100010; rev:1;)
+
+# --- External side: what the gateway itself sends -------------------------
+
+alert udp $GW_EXT any -> any any (msg:"ZAPTOR gateway sent UDP (Tor is TCP only: DNS, NTP or QUIC leak)"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100101; rev:1;)
+
+alert icmp $GW_EXT any -> any any (msg:"ZAPTOR gateway sent ICMP"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100102; rev:1;)
+
+alert tcp $GW_EXT any -> $PRIVATE any (msg:"ZAPTOR gateway opened a connection to a private/LAN address"; flow:to_server; flags:S,12; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100103; rev:1;)
+
+alert http $GW_EXT any -> any any (msg:"ZAPTOR gateway sent cleartext HTTP (Tor never does)"; flow:to_server; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100104; rev:1;)
+
+alert tcp any any -> $GW_EXT [9050,9051,5353] (msg:"ZAPTOR Tor SOCKS/control/DNS port reached from the outside network"; flow:to_server; flags:S,12; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100105; rev:1;)
+
+alert udp any any -> $GW_EXT 5353 (msg:"ZAPTOR Tor DNSPort reached from the outside network"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100106; rev:1;)
+
+alert dns $GW_EXT any -> any any (msg:"ZAPTOR gateway sent a DNS query outside Tor"; threshold:type limit, track by_rule, count 1, seconds 300; classtype:policy-violation; sid:9100107; rev:1;)

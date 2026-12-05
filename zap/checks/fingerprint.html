@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>zaptor fingerprint self-test</title>
+<script>
+// Reports what ANY target page's JavaScript can learn from the scan browser.
+// Loaded from file:// in the hardened Firefox inside the ZAP image with no
+// network; results are printed via window.dump() for fp-check.sh to collect.
+(async () => {
+  const r = {};
+  const safe = (k, f) => { try { r[k] = f(); } catch (e) { r[k] = "ERR:" + e.name; } };
+
+  // Identity
+  safe("userAgent", () => navigator.userAgent);
+  safe("appVersion", () => navigator.appVersion);
+  safe("platform", () => navigator.platform);
+  safe("oscpu", () => navigator.oscpu);
+  safe("vendor", () => navigator.vendor);
+  safe("buildID", () => navigator.buildID);
+  safe("webdriver", () => navigator.webdriver);
+
+  // Time and locale
+  safe("timeZone", () => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  safe("tzOffset", () => new Date().getTimezoneOffset());
+  safe("dateString", () => new Date(0).toString());
+  safe("language", () => navigator.language);
+  safe("languages", () => navigator.languages);
+  safe("intlLocale", () => Intl.DateTimeFormat().resolvedOptions().locale);
+  safe("numberFormat", () => (1234567.891).toLocaleString());
+
+  // Hardware
+  safe("hardwareConcurrency", () => navigator.hardwareConcurrency);
+  safe("deviceMemory", () => navigator.deviceMemory);
+  safe("maxTouchPoints", () => navigator.maxTouchPoints);
+  safe("screen", () => [screen.width, screen.height, screen.availWidth, screen.availHeight, screen.colorDepth].join("x"));
+  safe("window", () => [innerWidth, innerHeight, outerWidth, outerHeight].join("x"));
+  safe("devicePixelRatio", () => devicePixelRatio);
+
+  // Network-revealing APIs
+  safe("RTCPeerConnection", () => typeof RTCPeerConnection);
+  safe("mediaDevices", () => typeof navigator.mediaDevices);
+  safe("connection", () => typeof navigator.connection);
+  safe("geolocation", () => typeof navigator.geolocation);
+  safe("getBattery", () => typeof navigator.getBattery);
+  if (typeof RTCPeerConnection === "function") {
+    // Gather ICE candidates without any STUN server: host candidates = local IPs.
+    r.iceCandidates = await new Promise(res => {
+      const out = [];
+      try {
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel("x");
+        pc.onicecandidate = e => { if (e.candidate) out.push(e.candidate.candidate); else res(out); };
+        pc.createOffer().then(o => pc.setLocalDescription(o));
+        setTimeout(() => res(out), 3000);
+      } catch (e) { res(["ERR:" + e.name]); }
+    });
+  }
+
+  // Rendering fingerprints
+  safe("webglRenderer", () => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (!gl) return "no-webgl";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) + " | " + gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+               : gl.getParameter(gl.VENDOR) + " | " + gl.getParameter(gl.RENDERER);
+  });
+  const canvasHash = () => {
+    const c = document.createElement("canvas"); c.width = 200; c.height = 40;
+    const x = c.getContext("2d"); x.font = "16px serif"; x.fillText("zaptor ☃ 0123", 2, 20);
+    let h = 0; for (const ch of c.toDataURL()) h = (h * 31 + ch.charCodeAt(0)) | 0; return h;
+  };
+  // Same drawing twice: different hashes = randomised (good), equal = stable fingerprint.
+  safe("canvasStable", () => canvasHash() === canvasHash());
+
+  // Installed fonts (width probe against generic fallbacks)
+  safe("fonts", () => {
+    const probe = ["Arial", "Helvetica", "Times New Roman", "Courier New", "Verdana", "DejaVu Sans",
+                   "Liberation Sans", "Noto Sans", "Ubuntu", "Cantarell", "Segoe UI", "Calibri", "Roboto"];
+    const c = document.createElement("canvas").getContext("2d");
+    const w = f => { c.font = "32px " + f; return c.measureText("mmmmmmmmmmlli1WQ").width; };
+    const base = ["monospace", "serif", "sans-serif"].map(w);
+    return probe.filter(f => ["monospace", "serif", "sans-serif"].some((g, i) => w(`'${f}',${g}`) !== base[i]));
+  });
+
+  dump("ZAPTOR_FP " + JSON.stringify(r) + "\n");
+  dump("ZAPTOR_FP_DONE\n");
+  window.close();
+})();
+</script>

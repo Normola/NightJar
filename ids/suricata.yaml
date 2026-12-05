@@ -1,0 +1,90 @@
+%YAML 1.1
+---
+# ZAPTOR IDS sensor config. Listen-only: no IPS mode, no unix socket, no
+# packet/payload logging, no rule updates. Alerts go to eve.json on a RAM
+# tmpfs and are wiped when the sensor stops.
+#
+# The address groups below are defaults; the entrypoint overrides them with
+# --set from the environment and the interfaces it finds.
+
+vars:
+  address-groups:
+    HOME_NET: "[172.30.99.0/24]"
+    EXTERNAL_NET: "!$HOME_NET"
+    CLIENTS: "[172.30.99.0/24,!172.30.99.2]"
+    GW: "[172.30.99.2]"
+    GW_EXT: "[192.0.2.254]"
+    PRIVATE: "[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10]"
+  port-groups:
+    TOR_CLIENT_PORTS: "[9050,5353]"
+
+default-log-dir: /var/log/zaptor-ids
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+
+host-mode: sniffer-only
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert:
+            payload: no
+            payload-printable: no
+            packet: no
+            http-body: no
+            http-body-printable: no
+            metadata: no
+            tagged-packets: no
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: no
+    - syslog:
+        enabled: no
+
+stats:
+  enabled: no
+
+unix-command:
+  enabled: no
+
+security:
+  limit-noproc: true
+
+af-packet:
+  - interface: default
+    cluster-type: cluster_flow
+    defrag: yes
+    checksum-checks: no
+
+pcap-file:
+  checksum-checks: no
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+    tls:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+      udp:
+        enabled: yes
+
+stream:
+  memcap: 64mb
+  checksum-validation: no
+  reassembly:
+    memcap: 128mb
+    depth: 1mb
+
+detect:
+  profile: low

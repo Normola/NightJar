@@ -1,0 +1,42 @@
+## ---- Role: client only, never a relay or exit ----
+ClientOnly 1
+ExitRelay 0
+RunAsDaemon 0
+DataDirectory /var/lib/tor
+AvoidDiskWrites 1
+Log notice stdout
+ 
+## ---- SOCKS proxy for other containers ----
+# Bound on all interfaces so containers on the internal network can reach it.
+# Never publish this port to the host.
+# Isolate* flags put each destination and each client on separate circuits.
+SocksPort 0.0.0.0:9050 IsolateClientAddr IsolateDestAddr IsolateDestPort IsolateSOCKSAuth
+ 
+# Only private (container network) ranges may use the proxy.
+SocksPolicy accept 10.0.0.0/8
+SocksPolicy accept 172.16.0.0/12
+SocksPolicy accept 192.168.0.0/16
+SocksPolicy reject *
+ 
+# Leak guard: refuse SOCKS requests that carry a raw IP. Raw IPs mean the
+# client already resolved DNS itself, outside Tor. Clients must use
+# socks5h:// / --socks5-hostname. Comment out if an app only connects
+# to literal IPs and you've confirmed that's intended.
+SafeSocks 1
+TestSocks 1
+ 
+## ---- DNS over Tor, for apps that don't support proxies ----
+DNSPort 0.0.0.0:5353
+AutomapHostsOnResolve 1
+VirtualAddrNetworkIPv4 10.192.0.0/10
+ 
+## ---- Transparent proxy (off by default) ----
+# Only needed if you later route a container's traffic via this gateway
+# with iptables REDIRECT. Leave off until you need it.
+# TransPort 0.0.0.0:9040
+ 
+## ---- Control port: localhost only, cookie auth (used by healthcheck) ----
+ControlPort 127.0.0.1:9051
+CookieAuthentication 1
+CookieAuthFile /var/lib/tor/control_auth_cookie
+ 

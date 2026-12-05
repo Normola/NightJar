@@ -1,0 +1,116 @@
+---
+# ZAPTOR recon plan: crawl a site and record the API calls it makes.
+#
+# NO attack traffic: there is no activeScan job. Every job here was checked in
+# the ZAP 2.17.1 source audit:
+#   spider       -> HttpSender only (SOCKS, remote DNS), forms NOT submitted
+#   spiderAjax   -> hardened Firefox (firefox-zaptor.js), HTTP/1.1, follows
+#                   links only, types nothing, in-scope requests only
+#   passiveScan  -> analyses recorded traffic, sends nothing
+#   export/report-> local files only
+#
+# Required env vars (pass with -e):
+#   TARGET_URL     start URL, e.g. https://www.example.com/
+#   TARGET_SCOPE   regex for everything in scope, e.g. https?://([a-z0-9-]+\.)*example\.com(/.*)?
+#                  (include API subdomains here or the browser crawl won't fetch them)
+#
+# Rules for editing this plan (see ../README.md):
+#   - never add env.proxy (it replaces SOCKS with HTTP proxying and turns off remote DNS)
+#   - never set spider userAgent (overrides the Tor Browser UA)
+#   - never use the "modern" report template (pulls Google Fonts when opened)
+
+env:
+  contexts:
+    - name: target
+      urls:
+        - ${TARGET_URL}
+      includePaths:
+        - ${TARGET_SCOPE}
+      excludePaths:
+        # Don't follow things with side effects or that end a session.
+        - (?i).*/(logout|log-out|signout|sign-out|delete|remove|unsubscribe)([/?#].*)?
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+    maxDuration: 90                  # minutes, whole plan. Keep Tor load low.
+
+jobs:
+  # Passive rules apply to everything recorded. They make no requests.
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+      enableTags: false
+
+  # 1. Traditional spider: HTML links, robots.txt, sitemap.xml, comments.
+  - type: spider
+    parameters:
+      context: target
+      maxDuration: 15
+      maxDepth: 5
+      threadCount: 2                 # light load on Tor and the target
+      acceptCookies: true
+      sendRefererHeader: true
+      processForm: false             # don't submit forms (side effects, ZAP form-fill markers)
+      postForm: false
+      parseComments: true
+      parseRobotsTxt: true
+      parseSitemapXml: true
+      parseGit: false
+      parseSVNEntries: false
+      parseDsStore: false
+      logoutAvoidance: true
+      # userAgent: intentionally unset (keeps the Tor Browser UA)
+
+  # Let passive rules run so the "Modern Web Application" alert (10109) can
+  # decide whether a browser crawl is needed.
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  # 2. Browser crawl: runs the site's JavaScript, which is what reveals XHR /
+  # fetch API calls. Skipped automatically if the site isn't a JS-driven app.
+  # Delete this job to keep the run completely browser-free.
+  - type: spiderAjax
+    parameters:
+      context: target
+      browserId: firefox-headless    # the hardened one. Chrome isn't hardened.
+      runOnlyIfModern: true
+      inScopeOnly: true              # third-party hosts (trackers, CDNs) are not contacted
+      scopeCheck: Strict
+      maxDuration: 20
+      maxCrawlDepth: 5
+      maxCrawlStates: 300
+      numberOfBrowsers: 1
+      clickDefaultElems: false       # follow links only. Adding 'button' finds more
+      elements:                      # API calls, but buttons can POST, delete, etc.
+        - a
+      clickElemsOnce: true
+      randomInputs: false            # type nothing into the page
+      enableExtensions: false
+      logoutAvoidance: true
+      reloadWait: 2000               # Tor latency
+      eventWait: 2000
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 10
+
+  # 3. Outputs (written to the mounted /zap/wrk folder)
+  - type: export
+    parameters:
+      context: target
+      type: har                      # every request/response, including XHR/fetch
+      source: history
+      fileName: /zap/wrk/traffic.har
+  - type: export
+    parameters:
+      context: target
+      type: url
+      source: sitestree
+      fileName: /zap/wrk/urls.txt
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: passive-alerts
