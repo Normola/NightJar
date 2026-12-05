@@ -195,7 +195,7 @@ class RepoHygiene(unittest.TestCase):
         sensitive = [
             "zap/out/traffic.har", "zap/out/urls.txt", "zap/out/passive-alerts.json", "out/endpoints.json",
             "capture.pcap", "ids/eve.json", "tor-data/state", "control_auth_cookie",
-            "hs_ed25519_secret_key", ".env", ".claude/settings.local.json", "tests/__pycache__/x.pyc",
+            "hs_ed25519_secret_key", "bridges.txt", "private/my-bridges.txt", ".env", ".claude/settings.local.json", "tests/__pycache__/x.pyc",
         ]
         self.assertEqual(set(sensitive) - self.check_ignore(sensitive), set(), "not ignored")
 
@@ -206,7 +206,7 @@ class RepoHygiene(unittest.TestCase):
         self.assertEqual(self.check_ignore(files), set(), "project files would be ignored")
 
     def test_lf_line_endings_for_container_files(self):
-        for rel in ("torrc", "healthcheck.sh", "Dockerfile", "zap/Dockerfile", "zap/entrypoint.sh",
+        for rel in ("torrc", "healthcheck.sh", "tor-entrypoint.sh", "Dockerfile", "zap/Dockerfile", "zap/entrypoint.sh",
                     "zap/firefox-zaptor.js", "ids/Dockerfile", "ids/entrypoint.sh", "ids/suricata.yaml",
                     "ids/zaptor.rules", *[str(p.relative_to(ROOT)) for p in PLANS]):
             self.assertNotIn(b"\r", (ROOT / rel).read_bytes(), f"{rel} has CRLF")

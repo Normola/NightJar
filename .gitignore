@@ -26,6 +26,9 @@ eve.json
 fast.log
 
 # --- Tor state and secrets --------------------------------------------------
+# Bridge lines identify the bridges you use: keep them local.
+bridges.txt
+*bridges*.txt
 # Entry guards and keys live in the tor-data volume, never in the repo.
 tor-data/
 var-lib-tor/

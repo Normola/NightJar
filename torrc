@@ -3,8 +3,15 @@ ClientOnly 1
 ExitRelay 0
 RunAsDaemon 0
 DataDirectory /var/lib/tor
+# Write state less often (entry guards are still saved to the tor-data volume).
 AvoidDiskWrites 1
 Log notice stdout
+
+## ---- Hardening: Tor's own seccomp syscall sandbox ----
+# Limits what a compromised Tor process could do (open files, run programs,
+# make other connections). Bridge mode turns it off in the included file
+# below, because Tor can't run pluggable transports inside it.
+Sandbox 1
  
 ## ---- SOCKS proxy for other containers ----
 # Bound on all interfaces so containers on the internal network can reach it.
@@ -39,4 +46,10 @@ VirtualAddrNetworkIPv4 10.192.0.0/10
 ControlPort 127.0.0.1:9051
 CookieAuthentication 1
 CookieAuthFile /var/lib/tor/control_auth_cookie
+
+## ---- Bridges (optional): written by tor-entrypoint.sh at start ----
+# Empty in direct mode. In bridge mode: UseBridges 1, the obfs4 transport
+# (lyrebird), Sandbox 0 and the validated Bridge lines. Must stay the last
+# line so its values win.
+%include /run/tor/bridges.conf
  

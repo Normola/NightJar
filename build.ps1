@@ -55,7 +55,7 @@ if (-not (Get-Command $Engine -ErrorAction SilentlyContinue)) {
 # CRLF in a script breaks its shebang inside the Linux container; in torrc it
 # can corrupt option values.
 $required = @{
-    tor = @('Dockerfile', 'torrc', 'healthcheck.sh')
+    tor = @('Dockerfile', 'torrc', 'healthcheck.sh', 'tor-entrypoint.sh')
     zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js')
     ids = @('ids/Dockerfile', 'ids/entrypoint.sh', 'ids/suricata.yaml', 'ids/zaptor.rules')
 }
@@ -128,6 +128,24 @@ if ($targets -contains 'tor') {
     Assert-Check 'client only, never a relay/exit' (Test-InImage $TorTag 'grep -q "^ClientOnly 1" /etc/tor/torrc && grep -q "^ExitRelay 0" /etc/tor/torrc')
     Assert-Check 'SafeSocks on (DNS leak guard)' (Test-InImage $TorTag 'grep -q "^SafeSocks 1" /etc/tor/torrc')
     Assert-Check 'ControlPort on localhost only' (Test-InImage $TorTag '! grep -E "^ControlPort" /etc/tor/torrc | grep -vq "127.0.0.1"')
+    Assert-Check 'AvoidDiskWrites on' (Test-InImage $TorTag 'grep -q "^AvoidDiskWrites 1" /etc/tor/torrc')
+    Assert-Check 'obfs4 transport (lyrebird) installed' (Test-InImage $TorTag '[ -x /usr/bin/lyrebird ]')
+    Assert-Check 'direct mode: config valid, sandbox on' (Test-InImage $TorTag '/usr/local/bin/tor-entrypoint.sh --verify 2>&1 | grep -q "sandbox is ON" && tor --verify-config -f /etc/tor/torrc | grep -q "Configuration was valid"')
+    # A placeholder bridge in a documentation range: only parsed, never contacted (--network none).
+    $dummy = 'obfs4 192.0.2.10:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA iat-mode=0'
+    Assert-Check 'bridge mode: config valid, obfs4 only, sandbox off' (Test-InImage $TorTag "echo '$dummy' > /tmp/b && TOR_BRIDGES_FILE=/tmp/b /usr/local/bin/tor-entrypoint.sh --verify 2>&1 | grep -q 'Configuration was valid' && grep -qx 'UseBridges 1' /run/tor/bridges.conf && grep -qx 'Sandbox 0' /run/tor/bridges.conf")
+    Assert-Check 'bridge mode refuses bad lines (no direct fallback)' (Test-InImage $TorTag "echo 'snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72' > /tmp/b && ! TOR_BRIDGES_FILE=/tmp/b /usr/local/bin/tor-entrypoint.sh 2>/dev/null")
+
+    # Start Tor for real (no network) and ask the kernel whether the filter is on.
+    $name = 'tor-sandbox-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    & $Engine run -d --name $name --network none $TorTag *> $null
+    try {
+        Start-Sleep -Seconds 8
+        $sec = (& $Engine exec $name sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = tor ] && grep "^Seccomp:" $p/status; done' 2>&1) -join "`n"
+        Assert-Check 'seccomp sandbox active on the running Tor process' @{ Ok = ($sec -match 'Seccomp:\s+2'); Out = "$sec`n$((& $Engine logs $name 2>&1 | Select-Object -Last 8) -join "`n")" }
+    } finally {
+        & $Engine rm -f $name *> $null
+    }
 }
 
 if ($targets -contains 'zap') {

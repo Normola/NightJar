@@ -1,22 +1,152 @@
 # NightJar
 
 ```text
-                    _.--~~~~~--._
-                 .-'  .   ,   .  `-.
-               .'  (@)  ,   '   ,   `~-.._
-             <'  ,   '   ,   '   ,   '    `~~--..______
-              `-._  '  ,  '  ,  '  ,  '  ,  '  ,  '    `~~~~-.__
-                  `~-.._ ' , ' , ' , ' , ' , ' , ' , ' , ' , __.->
-                        `~~~----......________......----~~~
-   =========================================================================
-          N I G H T J A R    .    ZAP  +  Tor  +  IDS    .    unseen at dusk
+........................................................................            ..........::::::::::::::::::::::
+.........................................................................         ..............::::::::::::::::::::
+................... ....................................:::::.............    ..................::::::::::::::::::::
+...................    ...................................:::::..................................:::::::::::::::::::
+....................    ..................................:::::...................................::::::::::::::::::
+....................    ..................................::::::.....://**##......++*..\\...........::::::::::::::::
+....................       ...............................::::....:--:-==../../....\..++\\\........:::::::::::::::::
+.....................        ..............................:::...::.:.-=-==.........::-++*=--.....::::::::::::::::::
+.....................           .............................../=:-./#=+#==#*+*++++*#+++//.........:::::::::::::::::
+.....................   ...... ...............................-+=.-===/......=:-==..--+//.........::::::::::::::::::
+...............................................................-+*+=-.......:++==-:-=+-:..........::::::::::::::::::
+..............................................................*+=..//..:......=++*+**+=\\\........::::::::::::::::::
+....................................................//..+***#*//:-:.- :://....#*++=...++\\........::::::::::::::::::
+..................................................//==*++****//.:----././/%##*//-./....../........::::::::::::::::::
+..................................... . ........///====+*##**\\==-:://...###///-=:::.  ..........:::::::::::::::::::
+...............::::::.............       ....../=-=+++***-###\\`./../####*///----::::::.  :.....::::::::::::::::::::
+.............:::::::............         ....:+-====+==+*****#*\./.####**///:-:-.......\\/-......:::::::::::::::::::
+............::::::::...........         ....:.:.==-:=++++=++**=******...//----=//.+*\..\\--......:::::::::::::::::::
+............::::::..........          ....../.: :-==/**==++++=++*=+../--=..==++=*+/.././/........:::::::::::::::::::
+.............::::.........      .........:-......===*++***=**####*=-==+++#*+===+=...././.........:::::::::::::::::::
+..........................   ...........:///+++++===-+#*++**#*****=+++-+=...*+==-.:::::..........:::::::::::::::::::
+    .................................././/+*+=====--/*++**+*****//=+#+*=---...../:::.............:::::::::::::::::::
+       ................................=++===+----:`**+++++***../.\\.....--.......:..........:::::::::::::::::::::::
+         ............................**=-=+=--==::-+=+........../::...  . .   ..::..........::::::::::::::::::::::::
+         .....................=+=-=+=++++====--.=:\\............. .. :::----::::.........:::::::::::::::::::::::::::
+         .........../====+*+++--++===-......./...  ..:\  .         .---...-:...........:::::::::::::::::::::::::::::
+          ..........=........++=---:--::   . .../....=`...     ..../:--/..\\............::::::::::::::::::::::::::::
+         ....................\=-=--=::::...:....----=//...   .::--/..:-/*++\\.............::::::::::::::::::::::::::
+      .....................:::=-.:--:.:-=-----/*-=::./...       ..``*\=*****``..............::::::::::::::::::::::::
+     ...................::----:=+====..-:::::-=:==--.....  ....::.`\*+--=+**``     ..........:::::::::::::::::::::::
+    ...................:...:::=+-::-=++===-===---=/......    ::::-/==*..++**``       ..........:::::::::::::::::::::
+.  .................-=-=..--++=+=++=+--::::--:=-+/......   ..::::.`++%#*+-=+``        ..........::::::::::::::::::::
+...................::::-==--=----==:--=---=-::=/.........  ::--:---+..+**..\``         ........:::::::::::::::::::::
+...............===========+*++++===-::::-:::-::............:..:-----:+***#%\``         ........:::::::::::::::::::::
+............/.=---::-+=+*+====+++------=---.::............:..:::+++=-\+*####``        .........:::::::::::::::::::::
+.........../===-=+=.++**++++++===-------::--..............::-.=--=--:``###**``.................:::::::::::::::::::::
+..   .....-\...-:=+..........-=--==-:.---=................:-====-*==:`*#****```...............::::::::::::::::::::::
+         .......:............-.....::--:................../===++====-===**%#+``...............::::::::::::::::::::::
+            .............................................``+++=+--==+**++++=+``................:::::::::::::::::::::
+               ...........................................--=-==--:=++++#*#**+................::::::::::::::::::::::
+            N I G H T J A R    .    ZAP  +  Tor  +  IDS    .    unseen at dusk
 ```
 
 Hidden in plain sight: OWASP ZAP behind a hardened Tor client gateway, with a Suricata sensor watching for anything that tries to slip around Tor.
 
+## Usage
+
+Everything runs from PowerShell in this folder, using `wslc` (the WSL container CLI). Each component is started by its own `run.ps1`, which holds that component's safety flags. Don't start the containers by hand.
+
+### 1. Prerequisites
+
+- Windows with `wslc`.
+- Python 3: the build runs the leak-prevention tests first and generates the IDS self-test traffic.
+- Git Bash, for the entrypoint tests. Without it they are skipped, not passed.
+
+### 2. Build
+
+```powershell
+.\build.ps1        # all three images, then every offline check; stops on the first failure
+```
+
+This happens over your normal connection, not Tor: it pulls base images and installs packages. See [Build](#build) for options.
+
+### 3. Start the Tor gateway
+
+```powershell
+.\run.ps1                                        # direct to Tor, seccomp sandbox on
+.\run.ps1 -BridgesFile D:\private\bridges.txt    # via obfs4 bridges (see below)
+```
+
+It creates the `tor-data` volume and the `--internal` network `zaptor-int` if they're missing. It checks the configuration offline, starts `tor-gw`, attaches it at `172.30.99.2`, and waits until Tor has bootstrapped. Nothing is published to Windows.
+
+### 4. Start the IDS sensor
+
+```powershell
+.\ids\run.ps1 -Follow     # Ctrl+C stops following, not the sensor
+```
+
+It reports anything that tries to get around Tor. Restart it whenever you restart the gateway, because it lives in the gateway's network namespace. See [ids/README.md](ids/README.md).
+
+### 5. Check the path before scanning
+
+From a throwaway client on the internal network:
+
+```powershell
+# Through Tor -> "IsTor":true
+wslc run --rm --network zaptor-int --dns 127.0.0.1 --dns-search . curlimages/curl -s --socks5-hostname 172.30.99.2:9050 https://check.torproject.org/api/ip
+# Direct -> must fail (no route out, no DNS)
+wslc run --rm --network zaptor-int --dns 127.0.0.1 --dns-search . curlimages/curl -s -m 10 https://check.torproject.org/api/ip
+```
+
+The direct request must fail with a name or network error. If it succeeds, stop: something has a path around Tor. The full leak tests are in [zap/README.md](zap/README.md#leak-tests-run-after-every-change).
+
+### 6. Run ZAP
+
+```powershell
+cd zap
+# Passive recon: crawl a site and record its API calls (no attacks)
+.\run.ps1 recon -TargetUrl https://www.example.com/ -TargetScope 'https?://([a-z0-9-]+\.)*example\.com(/.*)?'
+python -I tools\har_api_endpoints.py out\traffic.har              # API endpoints seen
+python -I tools\har_api_endpoints.py out\traffic.har --from-js    # plus endpoints found in the site's JavaScript
+
+# Your own automation plan
+.\run.ps1 plan -PlanPath .\plans\my-plan.yaml -Env TARGET_URL=https://www.example.com/
+
+# ZAP as a daemon you drive through its API (prints the API key)
+.\run.ps1 daemon
+```
+
+- ZAP's working state stays in RAM and is wiped when it exits.
+- Results go to `zap\out\`, which git ignores.
+- Only scan targets you're authorised to test, and keep the load low: Tor exits are run by volunteers.
+
+### 7. Stop
+
+```powershell
+wslc stop zap          # if running as a daemon; wipes ZAP's RAM state
+wslc stop zaptor-ids   # wipes the alerts held in RAM
+wslc stop tor-gw       # entry guards stay in the tor-data volume
+```
+
+### Bridges (obfs4)
+
+Use bridges if you don't want your network, ISP or VPN provider to see that you connect to Tor, or if Tor is blocked.
+
+1. Get obfs4 bridges from https://bridges.torproject.org/ (choose obfs4). Avoid the well-known built-in bridges, which are often blocked.
+2. Save the lines in a text file **outside this repo**. Git ignores `*bridges*.txt` anyway, but bridge lines identify the bridges you use. One bridge per line, with or without the leading `Bridge`:
+   ```
+   obfs4 203.0.113.5:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=... iat-mode=0
+   ```
+3. Start the gateway with `.\run.ps1 -BridgesFile <path>`. Then restart the IDS sensor.
+
+What changes in bridge mode:
+
+- **Fails closed.** Only obfs4 lines with public IPv4 addresses are accepted. Anything else (other transports, extra options, private addresses, an empty file) stops the gateway. It never falls back to connecting to Tor directly.
+- **No sandbox.** Tor's seccomp sandbox is off, because Tor can't run pluggable transports inside it.
+- **The bridge sees your IP.** The bridge replaces your entry guard, so its operator sees your IP, as a guard would.
+- **Bridge IPs can be logged.** When a bridge is unreachable, Tor's warnings name its address. Those warnings go to the container log, which `wslc` keeps on disk.
+
 ## Tor gateway
 
 A minimal Tor client image based on Alpine. It runs as a non-root user and provides SOCKS5 on 9050 and DNS on 5353. The healthcheck only passes once Tor has fully bootstrapped.
+
+- **Sandbox:** in direct mode Tor runs inside its own seccomp syscall sandbox (`Sandbox 1`). The build checks that the kernel really applied it.
+- **Disk writes:** `AvoidDiskWrites 1` makes Tor write its state less often.
+- **Bridges:** obfs4 bridges are optional, as above.
 
 ## Build
 
@@ -40,7 +170,7 @@ The checks run inside the images with `--network none`, so they can't send any t
 
 ## Components
 
-- **Gateway** (this folder): Tor client.
+- **Gateway** (this folder): Tor client, direct or through obfs4 bridges. Start it with `run.ps1`.
 - **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway. Start it with `zap\run.ps1`.
 - **IDS sensor** ([ids/](ids/README.md)): Suricata inside the gateway's network namespace. It reports traffic that tries to get around Tor. Start it with `ids\run.ps1` after the gateway.
 
@@ -51,7 +181,8 @@ python -I -m unittest discover -s tests -v
 ```
 
 These are offline unit tests that use only the Python standard library. `build.ps1` runs them first and refuses to build if any fail. They cover:
-- **torrc:** client-only mode, SafeSocks, stream isolation, a private-only SocksPolicy, the ControlPort bound to localhost, quiet logging, and no overlap with the internal network.
+- **torrc:** client-only mode, SafeSocks, stream isolation, a private-only SocksPolicy, the ControlPort bound to localhost, quiet logging, `AvoidDiskWrites`, `Sandbox 1`, bridge settings only from the generated include, and no overlap with the internal network.
+- **Gateway entrypoint and `run.ps1`:** the real script runs against a stub Tor. Direct mode keeps the sandbox. Bridge mode generates only obfs4 settings. Empty files, other transports, injected options, and private or malformed addresses are all refused, with no direct fallback. The bridges file is mounted read-only and checked offline first.
 - **ZAP image:** the leaky add-ons removed, `oast` kept, UTC and a neutral locale, Selenium Manager offline, the gateway given by IP, the proxy port not 8080, and no baked-in secrets.
 - **Firefox prefs:** HTTP/2, HTTP/3, WebRTC, DoH, prefetch and telemetry all off, and the same User-Agent as ZAP.
 - **entrypoint:** the real script runs against a stub ZAP. The tests check every anonymity `-config` and JVM flag, that these come last, that attempts to override them are refused, and that unsafe plans are refused.
@@ -68,34 +199,13 @@ These are offline unit tests that use only the Python standard library. `build.p
   - No user-profile paths, real email addresses or public DNS resolvers.
   - Container files use LF line endings.
 
-The suite was mutation-checked: each of 31 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor). When you add a safeguard, add a test that fails without it.
+The suite was mutation-checked: each of 39 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges). When you add a safeguard, add a test that fails without it.
 
 The entrypoint tests need bash. On Windows they use Git Bash, or you can set `ZAPTOR_BASH`. Without bash, those tests are reported as skipped, not passed.
 
-## Run (standalone test)
-
-```powershell
-wslc volume create tor-data
-wslc run -d --name tor-gw -v tor-data:/var/lib/tor tor-gateway:1
-wslc logs -f tor-gw          # wait for "Bootstrapped 100% (done)"
-wslc exec tor-gw healthcheck.sh
-```
-
-Don't use `-p 9050:9050`. Publishing the port would expose the proxy on Windows and to anything that can reach it.
-
-## Quick verification from a throwaway client
-
-```powershell
-wslc network create tor-test
-wslc network connect tor-test tor-gw
-wslc run --rm --network tor-test curlimages/curl `
-  -s --socks5-hostname tor-gw:9050 https://check.torproject.org/api/ip
-# -> {"IsTor":true,"IP":"<exit relay>"}
-```
-
-The next step (not covered here) is to put the gateway on an `--internal` network as well, so client containers have no route out except through it.
-
 ## Notes
+
+- Never publish the gateway's ports (`-p 9050:9050` and the like). That would expose the proxy on Windows and to anything that can reach it.
 
 - Keep the `tor-data` volume. It holds the entry guards, and persistent guards are part of Tor's anonymity model.
 - `SafeSocks 1` rejects clients that send a raw IP. That happens when a client has already resolved DNS outside Tor, so a rejection points to a DNS leak. Use `socks5h://` or `--socks5-hostname`.
