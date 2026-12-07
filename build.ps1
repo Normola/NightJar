@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the ZAPTOR images (Tor gateway, ZAP, IDS sensor) and checks them offline.
+    Builds the ZAPTOR images (Tor gateway, ZAP, IDS sensor, sandboxed browser) and checks them offline.
 
 .DESCRIPTION
     Building happens over the normal connection (pulling base images, apk/apt).
@@ -13,12 +13,13 @@
     .\build.ps1                 # build all three, then verify
     .\build.ps1 -Only zap       # just the ZAP image
     .\build.ps1 -Only ids       # just the IDS sensor
+    .\build.ps1 -Only browser   # just the sandboxed Tor Browser (amd64 only)
     .\build.ps1 -NoCache        # full rebuild (e.g. to pick up ZAP/Tor updates)
     .\build.ps1 -Engine docker  # use docker instead of wslc
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'tor', 'zap', 'ids')]
+    [ValidateSet('all', 'tor', 'zap', 'ids', 'browser')]
     [string]$Only = 'all',
     [switch]$NoCache,
     [switch]$SkipVerify,
@@ -27,7 +28,11 @@ param(
     [string]$Engine = 'wslc',
     [string]$TorTag = 'tor-gateway:1',
     [string]$ZapTag = 'zaptor-zap:1',
-    [string]$IdsTag = 'zaptor-ids:1'
+    [string]$IdsTag = 'zaptor-ids:1',
+    [string]$BrowserTag = 'nightjar-browser:1',
+    # Tor Browser release to build. 'latest' asks torproject.org (build time,
+    # normal connection) and falls back to the Dockerfile's default.
+    [string]$TorBrowserVersion = 'latest'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,8 +63,15 @@ $required = @{
     tor = @('Dockerfile', 'torrc', 'healthcheck.sh', 'tor-entrypoint.sh')
     zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js')
     ids = @('ids/Dockerfile', 'ids/entrypoint.sh', 'ids/suricata.yaml', 'ids/zaptor.rules')
+    browser = @('browser/Dockerfile', 'browser/entrypoint.sh', 'browser/openbox-rc.xml', 'browser/checks/selftest.py')
 }
-$targets = if ($Only -eq 'all') { @('tor', 'zap', 'ids') } else { @($Only) }
+# Tor Browser is only published for x86_64 Linux.
+$isX64 = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [Runtime.InteropServices.Architecture]::X64
+$targets = if ($Only -eq 'all') { @('tor', 'zap', 'ids') + @(if ($isX64) { 'browser' }) } else { @($Only) }
+if ($Only -eq 'all' -and -not $isX64) {
+    Write-Host '  [info] skipping the browser image: Tor Browser has no official Linux build for this CPU' -ForegroundColor Yellow
+}
+if ($Only -eq 'browser' -and -not $isX64) { Stop-Build 'Tor Browser has no official Linux build for this CPU (x86_64 only)' }
 
 Write-Step 'Pre-flight checks'
 foreach ($t in $targets) {
@@ -93,6 +105,10 @@ if ($SkipTests) {
 }
 
 $cacheArgs = if ($NoCache) { @('--no-cache', '--pull') } else { @() }
+# Every Dockerfile upgrades its OS packages in a layer keyed on this stamp, so
+# even a cached build picks up security updates at least once a day. (A UTC
+# date: nothing about this machine.)
+$cacheArgs += @('--build-arg', "UPDATE_STAMP=$([DateTime]::UtcNow.ToString('yyyy-MM-dd'))")
 
 # --- Build -------------------------------------------------------------------
 if ($targets -contains 'tor') {
@@ -106,6 +122,24 @@ if ($targets -contains 'zap') {
 if ($targets -contains 'ids') {
     Write-Step "Building $IdsTag"
     Invoke-Engine build @cacheArgs -t $IdsTag (Join-Path $root 'ids')
+}
+if ($targets -contains 'browser') {
+    # Build time only: which release is current. The download itself is
+    # verified against the Tor Browser signing key inside the Dockerfile.
+    $tbArgs = @()
+    $tbv = $TorBrowserVersion
+    if ($tbv -eq 'latest') {
+        try {
+            $tbv = (Invoke-RestMethod -TimeoutSec 30 'https://aus1.torproject.org/torbrowser/update_3/release/download-linux-x86_64.json').version
+        } catch { $tbv = $null }
+        if (-not $tbv) { Write-Host '  [warn] could not look up the current Tor Browser release; using the Dockerfile default' -ForegroundColor Yellow }
+    }
+    if ($tbv) {
+        if ($tbv -notmatch '^\d+(\.\d+)+$') { Stop-Build "unexpected Tor Browser version '$tbv'" }
+        $tbArgs = @('--build-arg', "TOR_BROWSER_VERSION=$tbv")
+    }
+    Write-Step "Building $BrowserTag (Tor Browser $(if ($tbv) { $tbv } else { 'default' }))"
+    Invoke-Engine build @cacheArgs @tbArgs -t $BrowserTag (Join-Path $root 'browser')
 }
 
 if ($SkipVerify) { Write-Step 'Done (verification skipped)'; exit 0 }
@@ -282,11 +316,59 @@ if ($targets -contains 'ids') {
     }
 }
 
+# --- Sandboxed browser: offline checks and self-test ---------------------------
+# The self-test starts the real display and Tor Browser with NO network,
+# pointed at a fake SOCKS server and a fake DNS server on 127.0.0.1, and
+# reports every request the browser tried to make.
+if ($targets -contains 'browser') {
+    Write-Step "Verifying $BrowserTag (offline)"
+    Assert-Check 'runs as non-root' (Test-InImage $BrowserTag '[ "$(id -u)" != 0 ]')
+    Assert-Check 'no own tor, no transports, no updater' (Test-InImage $BrowserTag 'b=/opt/tor-browser/Browser; [ ! -e $b/TorBrowser/Tor/tor ] && [ ! -e $b/TorBrowser/Tor/PluggableTransports ] && [ ! -e $b/updater ]')
+    Assert-Check 'install is read-only for the browser user' (Test-InImage $BrowserTag '! touch /opt/tor-browser/Browser/x 2>/dev/null && [ -f /opt/tor-browser/Browser/is-packaged-app ]')
+    Assert-Check 'policies come from the entrypoint' (Test-InImage $BrowserTag '[ "$(readlink /opt/tor-browser/Browser/distribution/policies.json)" = /tmp/nightjar/policies.json ]')
+    Assert-Check 'all browser libraries present' (Test-InImage $BrowserTag 'cd /opt/tor-browser/Browser && ! LD_LIBRARY_PATH=. ldd firefox.real libxul.so 2>&1 | grep "not found"')
+    Assert-Check 'noVNC page loads nothing external' (Test-InImage $BrowserTag '! grep -hoiE "(src|href)=.?https?://" /usr/share/novnc/*.html')
+    Assert-Check 'noVNC forced to viewer-side scaling' (Test-InImage $BrowserTag 'grep -q "\"resize\": \"scale\"" /usr/share/novnc/mandatory.json')
+    Assert-Check 'TZ=UTC, neutral locale' (Test-InImage $BrowserTag '[ "$TZ" = UTC ] && [ "$LANG" = C.UTF-8 ]')
+    Assert-Check 'refuses a public SOCKS host' (Test-InImage $BrowserTag 'TOR_SOCKS_HOST=203.0.113.5 /usr/local/bin/nightjar-browser policies 2>&1 | grep -q "not a private address"')
+    Assert-Check 'refuses a SOCKS host name (DNS)' (Test-InImage $BrowserTag 'TOR_SOCKS_HOST=tor-gw /usr/local/bin/nightjar-browser policies 2>&1 | grep -q "IPv4 literal"')
+    Assert-Check 'refuses to run without RAM tmpfs' (Test-InImage $BrowserTag '/usr/local/bin/nightjar-browser live 2>&1 | grep -q "must be a RAM tmpfs"')
+
+    if ($failed -eq 0) {
+        Write-Step "Browser self-test for $BrowserTag (offline, --network none; about a minute)"
+        $raw = & $Engine run --rm --network none --dns 127.0.0.1 --dns-search . --hostname WORKSTATION --cap-drop ALL `
+            --memory 3G --shm-size 512m --stop-timeout 30 `
+            --tmpfs '/home/browser:rw,nosuid,nodev,uid=10200,gid=10200,mode=0700,size=1536m' `
+            --tmpfs '/tmp:rw,nosuid,nodev,uid=10200,gid=10200,mode=1777,size=256m' `
+            $BrowserTag selftest 2>&1
+        $line = $raw | Where-Object { $_ -match '^\{' } | Select-Object -Last 1
+        if (-not $line) {
+            Assert-Check 'browser self-test ran' @{ Ok = $false; Out = ($raw -join "`n") }
+        } else {
+            $st = $line | ConvertFrom-Json
+            $sites = @('www.alpha-selftest.example', 'www.beta-selftest.example')
+            $ev = @($st.socks)
+            $hosts = @($ev | ForEach-Object { $_.host } | Sort-Object -Unique)
+            Assert-Check 'browser started and reached the (fake) gateway' @{ Ok = ($st.setpass_rc -eq 0 -and $st.browser_running -and $ev.Count -gt 0); Out = ($st.entry_log_tail -join "`n") }
+            Assert-Check 'no local DNS lookups' @{ Ok = ($st.dns_listener -and @($st.dns_queries).Count -eq 0); Out = "listener=$($st.dns_listener) queries: $(@($st.dns_queries) -join ', ') $($st.errors -join '; ')" }
+            Assert-Check "never uses Tor's default ports (9050/9150 on loopback)" @{ Ok = (@($st.decoy_hits).Count -eq 0); Out = ($st.decoy_hits | ConvertTo-Json -Compress) }
+            Assert-Check 'hostnames only (remote DNS), SOCKS5 with credentials' @{ Ok = (-not ($ev | Where-Object { $_.version -ne 5 -or $_.atyp -ne 3 -or -not $_.user })); Out = ($ev | ConvertTo-Json -Compress) }
+            Assert-Check 'both test sites requested' @{ Ok = (-not ($sites | Where-Object { $_ -notin $hosts })); Out = "seen: $($hosts -join ', ')" }
+            Assert-Check 'no background requests (phone-home)' @{ Ok = (-not ($hosts | Where-Object { $_ -notin $sites })); Out = "unexpected: $(($hosts | Where-Object { $_ -notin $sites }) -join ', ')" }
+            $ua = @($ev | Where-Object { $_.host -eq $sites[0] } | ForEach-Object { $_.user } | Sort-Object -Unique)
+            $ub = @($ev | Where-Object { $_.host -eq $sites[1] } | ForEach-Object { $_.user } | Sort-Object -Unique)
+            Assert-Check 'each site gets its own circuit (SOCKS credentials differ)' @{ Ok = ($ua.Count -gt 0 -and $ub.Count -gt 0 -and -not ($ua | Where-Object { $_ -in $ub })); Out = "a: $($ua -join ',')`nb: $($ub -join ',')" }
+            Assert-Check 'nothing listens outside 127.0.0.1' @{ Ok = ($st.listeners.Count -gt 0 -and -not ($st.listeners | Where-Object { $_ -notmatch '^127\.' })); Out = ($st.listeners -join ', ') }
+            Assert-Check 'RAM wipe ran on stop' @{ Ok = ($st.wiped -and $st.profile_gone); Out = ($st.entry_log_tail -join "`n") }
+        }
+    }
+}
+
 if ($failed -gt 0) { Stop-Build "$failed verification check(s) failed" }
 
 Write-Step 'Build OK'
 Write-Host @"
 
-Images: $(($targets | ForEach-Object { @{ tor = $TorTag; zap = $ZapTag; ids = $IdsTag }[$_] }) -join ', ')
+Images: $(($targets | ForEach-Object { @{ tor = $TorTag; zap = $ZapTag; ids = $IdsTag; browser = $BrowserTag }[$_] }) -join ', ')
 Next: start the gateway, then the IDS sensor (ids\run.ps1), and run the leak tests in zap/README.md before using ZAP.
 "@

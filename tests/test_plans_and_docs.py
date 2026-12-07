@@ -12,7 +12,7 @@ from _util import EntrypointRunner, ROOT, ZAP, read
 PLANS = sorted((ZAP / "plans").glob("*.y*ml"))
 SHIPPED = [p for p in ROOT.rglob("*") if p.is_file()
            and ".git" not in p.parts and "__pycache__" not in p.parts
-           and p.suffix in ("", ".sh", ".ps1", ".py", ".js", ".yaml", ".yml", ".md", ".rules", ".html")
+           and p.suffix in ("", ".sh", ".ps1", ".py", ".js", ".yaml", ".yml", ".md", ".rules", ".html", ".xml")
            or p.name in ("Dockerfile", "torrc")]
 
 
@@ -169,7 +169,8 @@ class RepoHygiene(unittest.TestCase):
             self.assertNotRegex(t, r"/home/(?!zap\b)[a-z][\w-]+/", f"{p.relative_to(ROOT)}")
 
     def test_no_real_emails(self):
-        allowed = r"(example\.(com|org|net)|anthropic\.com)$"
+        # torproject.org: the Tor Browser signing key is looked up by its public address.
+        allowed = r"(example\.(com|org|net)|anthropic\.com|@torproject\.org)$"
         for p in SHIPPED:
             for e in re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", p.read_text(encoding="utf-8", errors="ignore")):
                 if "/" in e or e.endswith((".yaml", ".js", ".zap")):
@@ -210,7 +211,8 @@ class RepoHygiene(unittest.TestCase):
     def test_lf_line_endings_for_container_files(self):
         for rel in ("torrc", "healthcheck.sh", "tor-entrypoint.sh", "Dockerfile", "zap/Dockerfile", "zap/entrypoint.sh",
                     "zap/firefox-zaptor.js", "ids/Dockerfile", "ids/entrypoint.sh", "ids/suricata.yaml",
-                    "ids/zaptor.rules", *[str(p.relative_to(ROOT)) for p in PLANS]):
+                    "ids/zaptor.rules", "browser/Dockerfile", "browser/entrypoint.sh", "browser/openbox-rc.xml",
+                    "browser/checks/selftest.py", *[str(p.relative_to(ROOT)) for p in PLANS]):
             self.assertNotIn(b"\r", (ROOT / rel).read_bytes(), f"{rel} has CRLF")
 
 

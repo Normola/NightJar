@@ -9,7 +9,11 @@ FROM alpine:${ALPINE_VERSION}
 # user; ids/run.ps1 drops every other capability. Only the rules in this repo
 # are used: the bundled ones and suricata-update are removed so nothing
 # fetches rules at runtime.
-RUN apk add --no-cache suricata tini libcap-utils \
+# apk upgrade first: security fixes for what the base image already contains.
+# build.ps1 passes a daily UPDATE_STAMP so this layer is rebuilt at least daily.
+ARG UPDATE_STAMP=unset
+RUN apk upgrade --no-cache \
+ && apk add --no-cache suricata tini libcap-utils \
  && addgroup -S -g 10101 zaptor-ids \
  && adduser -S -D -H -u 10101 -G zaptor-ids -h /nonexistent -s /sbin/nologin zaptor-ids \
  && setcap cap_net_raw,cap_net_admin=eip "$(readlink -f /usr/bin/suricata)" \

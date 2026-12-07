@@ -55,7 +55,12 @@ jobs:
           set -euo pipefail
           reg="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for pair in tor-gateway:1=nightjar-tor zaptor-zap:1=nightjar-zap zaptor-ids:1=nightjar-ids; do
+          for pair in tor-gateway:1=nightjar-tor zaptor-zap:1=nightjar-zap zaptor-ids:1=nightjar-ids nightjar-browser:1=nightjar-browser; do
+            # The browser image exists on amd64 only (no Tor Browser build for arm64 Linux).
+            if ! docker image inspect "${pair%%=*}" >/dev/null 2>&1; then
+              [ "${pair#*=}" = nightjar-browser ] && [ "$ARCH" != amd64 ] && continue
+              echo "missing image ${pair%%=*}" >&2; exit 1
+            fi
             dst="$reg/${pair#*=}:sha-${GITHUB_SHA::12}-$ARCH"
             docker tag "${pair%%=*}" "$dst"
             docker push --quiet "$dst"
@@ -81,9 +86,11 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tags+=(-t "PLACEHOLDER:${GITHUB_REF_NAME}"); fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "### Published images (pull by digest)" >> "$GITHUB_STEP_SUMMARY"
-          for img in nightjar-tor nightjar-zap nightjar-ids; do
+          for img in nightjar-tor nightjar-zap nightjar-ids nightjar-browser; do
             base="$reg/$img"
-            docker buildx imagetools create "${tags[@]/PLACEHOLDER/$base}" "$base:$sha-amd64" "$base:$sha-arm64"
+            srcs=("$base:$sha-amd64")
+            [ "$img" != nightjar-browser ] && srcs+=("$base:$sha-arm64")
+            docker buildx imagetools create "${tags[@]/PLACEHOLDER/$base}" "${srcs[@]}"
             digest=$(docker buildx imagetools inspect "$base:$sha" --format '{{json .Manifest.Digest}}' | tr -d '"')
             echo "- \`$base@$digest\`" >> "$GITHUB_STEP_SUMMARY"
           done

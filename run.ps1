@@ -107,4 +107,4 @@ if (-not $ok) {
     Stop-Run "Tor did not bootstrap. See: wslc logs $Name"
 }
 (wslc logs $Name 2>&1) | Where-Object { $_ -match '^tor-gw:' } | ForEach-Object { Write-Host $_ }
-Write-Host "Gateway ready at ${GatewayIp}:9050 on $Network. Next: ids\run.ps1, then zap\run.ps1." -ForegroundColor Green
+Write-Host "Gateway ready at ${GatewayIp}:9050 on $Network. Next: ids\run.ps1, then zap\run.ps1 or browser\run.ps1." -ForegroundColor Green

@@ -59,10 +59,10 @@ Everything runs from PowerShell in this folder, using `wslc` (the WSL container 
 ### 2. Build
 
 ```powershell
-.\build.ps1        # all three images, then every offline check; stops on the first failure
+.\build.ps1        # every image, then every offline check; stops on the first failure
 ```
 
-This happens over your normal connection, not Tor: it pulls base images and installs packages. See [Build](#build) for options.
+This happens over your normal connection, not Tor: it pulls base images, installs and upgrades packages, and downloads Tor Browser. See [Build](#build) for options.
 
 ### 3. Start the Tor gateway
 
@@ -114,13 +114,24 @@ python -I tools\har_api_endpoints.py out\traffic.har --from-js    # plus endpoin
 - Results go to `zap\out\`, which git ignores.
 - Only scan targets you're authorised to test, and keep the load low: Tor exits are run by volunteers.
 
-### 7. Stop
+### 7. Browse with the sandboxed Tor Browser (optional)
+
+```powershell
+.\browser\run.ps1                  # opens the browser in a tab of your Windows browser (noVNC)
+.\browser\run.ps1 -Viewer native   # or connect a VNC viewer app to 127.0.0.1:6081
+```
+
+Tor Browser runs in a container on the internal network, so the gateway is its only way out. Profile, downloads and screen stay in RAM. The script prints a one-time password and listens on `127.0.0.1` only while it runs. Ctrl+C stops the browser and wipes it. See [browser/README.md](browser/README.md).
+
+### 8. Stop
 
 ```powershell
 wslc stop zap          # if running as a daemon; wipes ZAP's RAM state
 wslc stop zaptor-ids   # wipes the alerts held in RAM
 wslc stop tor-gw       # entry guards stay in the tor-data volume
 ```
+
+The browser stops with Ctrl+C in its `run.ps1` window (or `wslc stop nightjar-browser`).
 
 ### Bridges (obfs4)
 
@@ -153,10 +164,16 @@ A minimal Tor client image based on Alpine. It runs as a non-root user and provi
 From this folder:
 
 ```powershell
-.\build.ps1              # builds tor-gateway:1, zaptor-zap:1 and zaptor-ids:1, then checks them offline
-.\build.ps1 -Only tor    # gateway only (also: -Only zap, -Only ids)
-.\build.ps1 -NoCache     # full rebuild to pick up Tor/ZAP/Suricata updates
+.\build.ps1              # builds tor-gateway:1, zaptor-zap:1, zaptor-ids:1 and nightjar-browser:1, then checks them offline
+.\build.ps1 -Only tor    # gateway only (also: -Only zap, -Only ids, -Only browser)
+.\build.ps1 -NoCache     # full rebuild from freshly pulled base images
 ```
+
+**Updates:**
+- Every image upgrades its OS packages (`apk upgrade` / `apt-get upgrade`) before installing anything. `build.ps1` passes the UTC date as `UPDATE_STAMP`, so that layer is rebuilt at least once a day even without `-NoCache`. Rebuild regularly.
+- The browser image always gets the current Tor Browser release (looked up on torproject.org at build time) and refuses to build unless the download is signed by the Tor Browser Developers key.
+- When the ZAP image's Firefox ESR is upgraded, its User-Agent changes. The fingerprint self-test then fails the build and prints the value to put in `ZAP_USER_AGENT` (see [zap/README.md](zap/README.md#notes)).
+- The browser image is built on x86_64 only: Tor Browser has no official Linux build for ARM.
 
 The checks run inside the images with `--network none`, so they can't send any traffic. They confirm:
 - the torrc parses;
@@ -166,7 +183,8 @@ The checks run inside the images with `--network none`, so they can't send any t
 - the entrypoints refuse unsafe settings;
 - ZAP really starts with the SOCKS, User-Agent and RAM settings (asked through its API);
 - the browser fingerprint self-test passes;
-- every IDS rule fires on synthetic leak traffic and stays silent on normal Tor traffic.
+- every IDS rule fires on synthetic leak traffic and stays silent on normal Tor traffic;
+- the sandboxed Tor Browser, started for real against a fake gateway, uses only the configured proxy, resolves nothing locally, isolates sites, makes no background requests, listens on nothing but `127.0.0.1`, and wipes its RAM on stop.
 
 ## CI and prebuilt images
 
@@ -175,8 +193,10 @@ The checks run inside the images with `--network none`, so they can't send any t
 **When images are published:** only for a version tag (`git tag v1.0.0 && git push --tags`) or a manual run (Actions → build → Run workflow), and only after that architecture's checks pass. They go to GitHub's container registry as multi-arch images:
 
 ```
-ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/nightjar-ids
+ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/nightjar-ids    ghcr.io/<owner>/nightjar-browser
 ```
+
+`nightjar-browser` is amd64 only.
 
 **Using them:**
 - Each run's summary lists the digests. Pull by digest, not `latest`, so you get exactly what was checked.
@@ -189,6 +209,7 @@ ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/
 - **Gateway** (this folder): Tor client, direct or through obfs4 bridges. Start it with `run.ps1`.
 - **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway. Start it with `zap\run.ps1`.
 - **IDS sensor** ([ids/](ids/README.md)): Suricata inside the gateway's network namespace. It reports traffic that tries to get around Tor. Start it with `ids\run.ps1` after the gateway.
+- **Sandboxed browser** ([browser/](browser/README.md)): Tor Browser on the internal network behind the gateway, shown over VNC on `127.0.0.1`. Start it with `browser\run.ps1`.
 
 ## Leak-prevention tests
 
@@ -204,6 +225,12 @@ These are offline unit tests that use only the Python standard library. `build.p
 - **entrypoint:** the real script runs against a stub ZAP. The tests check every anonymity `-config` and JVM flag, that these come last, that attempts to override them are refused, and that unsafe plans are refused.
 - **Plans and docs:** the recon plan sends no attacks, and every documented `run` command is isolated and publishes no ports.
 - **HAR tool:** endpoint listing and `--from-js` extraction from captured JavaScript.
+- **Sandboxed browser:**
+  - the download is HTTPS-only and must be signed by the pinned Tor Browser key; Tor Browser's own tor, transports and updater are removed;
+  - the real entrypoint prints the locked policies (proxy pinned to the gateway with remote DNS, no updates, no onion-names fetch, no WebRTC/QUIC/DoH) and refuses gateway addresses that are names or public;
+  - Xvnc and noVNC listen on `127.0.0.1` only, with a password, no clipboard and no remote resize;
+  - `run.ps1`: internal network only, no capabilities, RAM-only state, no published ports or mounts, a loopback-only relay through `wslc exec`, and a password that never enters the container's config.
+- **Updates:** every image upgrades its OS packages before installing, and `build.ps1` passes a daily stamp to every build.
 - **IDS sensor:**
   - every rule has a test case;
   - rules are listen-only (`alert`/`pass`) and rate-limited, and `pass` rules are limited to link-local ICMPv6 housekeeping;
@@ -215,7 +242,7 @@ These are offline unit tests that use only the Python standard library. `build.p
   - No user-profile paths, real email addresses or public DNS resolvers.
   - Container files use LF line endings.
 
-The suite was mutation-checked: each of 39 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges). When you add a safeguard, add a test that fails without it.
+The suite was mutation-checked: each of 53 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges, 14 for the sandboxed browser). When you add a safeguard, add a test that fails without it.
 
 The entrypoint tests need bash. On Windows they use Git Bash, or you can set `ZAPTOR_BASH`. Without bash, those tests are reported as skipped, not passed.
 

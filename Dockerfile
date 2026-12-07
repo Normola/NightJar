@@ -6,7 +6,11 @@ FROM alpine:${ALPINE_VERSION}
 # tor: the daemon. tini: proper PID 1 (signal handling, zombie reaping).
 # lyrebird: the obfs4 pluggable transport, used only in bridge mode.
 # busybox (already present) provides nc/od for the healthcheck.
-RUN apk add --no-cache tor tini lyrebird \
+# apk upgrade first: security fixes for what the base image already contains.
+# build.ps1 passes a daily UPDATE_STAMP so this layer is rebuilt at least daily.
+ARG UPDATE_STAMP=unset
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tor tini lyrebird \
  && (id tor >/dev/null 2>&1 || adduser -S -D -H -h /var/lib/tor -s /sbin/nologin tor) \
  && mkdir -p /var/lib/tor /run/tor \
  && chown -R tor /var/lib/tor /run/tor \

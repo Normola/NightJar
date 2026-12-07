@@ -10,6 +10,17 @@
 ARG ZAP_IMAGE=ghcr.io/zaproxy/zaproxy:stable
 FROM ${ZAP_IMAGE}
 
+# Security updates for the base OS, Java and Firefox ESR (build time).
+# build.ps1 passes a daily UPDATE_STAMP so this layer is rebuilt at least
+# daily. A Firefox ESR update changes the browser's User-Agent; the build's
+# fingerprint self-test then fails and prints the new ZAP_USER_AGENT value.
+USER root
+ARG UPDATE_STAMP=unset
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold upgrade \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+USER zap
+
 # Remove add-ons that leak on their own:
 #   ascanrulesBeta = rule 10107 (HTTPoxy) sends every local interface IP to
 #                    the target in a Proxy: header; rule 90028 sends CONNECT
