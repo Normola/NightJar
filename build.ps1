@@ -332,7 +332,10 @@ if ($targets -contains 'ids') {
     Assert-Check 'no rule updater or bundled rules' (Test-InImage $IdsTag '[ ! -e /usr/bin/suricata-update ] && [ ! -e /etc/suricata/rules ]')
     Assert-Check 'TZ=UTC, neutral locale' (Test-InImage $IdsTag '[ "$TZ" = UTC ] && [ "$LANG" = C.UTF-8 ]')
     $r = Invoke-Ids $IdsTag check
-    Assert-Check 'config and rules load (rule errors are fatal)' @{ Ok = ($r.Rc -eq 0 -and $r.Out -match 'successfully loaded'); Out = $r.Out }
+    Assert-Check 'config and rules load (rule errors are fatal; connection-log config too)' @{ Ok = ($r.Rc -eq 0 -and $r.Out -match 'successfully loaded'); Out = $r.Out }
+    $sample = '{"timestamp":"2026-01-01T00:00:00.000000+0000","event_type":"flow","src_ip":"172.30.99.10","src_port":40000,"dest_ip":"172.30.99.2","dest_port":9050,"proto":"TCP","flow":{"pkts_toserver":5,"pkts_toclient":4,"bytes_toserver":500,"bytes_toclient":400,"state":"closed"}}'
+    $r = Test-InImage $IdsTag "mkdir -p /tmp/l/flows && echo '$sample' > /tmp/l/flows/flows.json && ZAPTOR_IDS_LOG_DIR=/tmp/l /usr/local/bin/zaptor-ids.sh flows"
+    Assert-Check 'connection log summary works (flows mode)' @{ Ok = ($r.Ok -and $r.Out -match '172\.30\.99\.10:40000 -> 172\.30\.99\.2:9050 .*bytes=500/400 closed'); Out = $r.Out }
     $r = Invoke-Ids $IdsTag live
     Assert-Check 'refuses to log to disk (no tmpfs)' @{ Ok = ($r.Rc -ne 0 -and $r.Out -match 'must be a RAM tmpfs'); Out = $r.Out }
     $r = Invoke-Ids @idsTmp $IdsTag live

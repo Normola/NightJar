@@ -1,0 +1,69 @@
+%YAML 1.1
+---
+# ZAPTOR inward-side connection log (ids/run.ps1 -FlowLog). Off by default.
+#
+# A second Suricata process, run with --disable-detection and ONLY on the
+# gateway's internal interface (zaptor-int): it records which client talked
+# to the gateway, on which port, when, and how much, plus any DNS a client
+# tries to send on its own. It never captures the outside interface, so it
+# can't record guard relay addresses or the times you were connected to Tor.
+#
+# Metadata only: no payloads, no packets, no TLS or HTTP details. Records go
+# to a RAM tmpfs and are wiped when the sensor stops.
+
+vars:
+  address-groups:
+    HOME_NET: "[172.30.99.0/24]"
+    EXTERNAL_NET: "!$HOME_NET"
+
+default-log-dir: /var/log/zaptor-ids/flows
+
+host-mode: sniffer-only
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: flows.json
+      types:
+        - flow
+        - dns
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: no
+    - syslog:
+        enabled: no
+
+stats:
+  enabled: no
+
+unix-command:
+  enabled: no
+
+security:
+  limit-noproc: true
+
+# Its own fanout group. Sharing a group with the alert sensor would split
+# packets between the two processes and blind the alert rules. The alert
+# sensor sets no cluster-id, so Suricata numbers its groups 1, 2, ... (one
+# per interface); 98 stays clear of those.
+af-packet:
+  - interface: default
+    cluster-id: 98
+    cluster-type: cluster_flow
+    defrag: yes
+    checksum-checks: no
+
+app-layer:
+  protocols:
+    dns:
+      enabled: yes
+    http:
+      enabled: no
+    tls:
+      enabled: no

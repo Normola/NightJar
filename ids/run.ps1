@@ -16,6 +16,14 @@
       memory        alerts are kept in RAM (tmpfs) and wiped when it stops
       ports         none published
 
+    -FlowLog adds an inward-side connection log: a second, rule-free Suricata
+    on the gateway's INTERNAL interface only, recording which client talked to
+    the gateway, on which port, when and how much, plus any DNS a client tries
+    to send on its own. Metadata only, kept in RAM, wiped on stop. The outside
+    interface (guard addresses, connection times) is never logged. Read it with
+        wslc exec zaptor-ids /usr/local/bin/zaptor-ids.sh flows
+    so it goes to your terminal, not the container log (which is on disk).
+
     The sensor shares the gateway's network namespace, so restart it whenever
     the gateway container is restarted.
 
@@ -23,10 +31,13 @@
     .\run.ps1            # start in the background
 .EXAMPLE
     .\run.ps1 -Follow    # start, then show alerts as they arrive (Ctrl+C stops watching, not the sensor)
+.EXAMPLE
+    .\run.ps1 -FlowLog   # also keep the inward-side connection log (in RAM)
 #>
 [CmdletBinding()]
 param(
     [switch]$Follow,
+    [switch]$FlowLog,
     [string]$Image = 'zaptor-ids:1',
     [string]$Memory = '1G'
 )
@@ -81,7 +92,8 @@ wslc container inspect $Name *> $null
 if ($LASTEXITCODE -eq 0) { Stop-Run "a container named '$Name' already exists. Stop it first: wslc stop $Name" }
 
 Write-Host "Starting IDS sensor in $Gateway's network namespace; alerts stay in RAM."
-wslc run @SafeFlags $Image live | Out-Null
+$envArgs = @('-e', "ZAPTOR_FLOWLOG=$(if ($FlowLog) { 1 } else { 0 })")
+wslc run @SafeFlags @envArgs $Image live | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Run 'the sensor container did not start' }
 
 # --- Confirm it came up and is watching -----------------------------------------
@@ -99,5 +111,6 @@ if (-not $ok) {
 }
 ($log -split "`n") | Where-Object { $_ -match '^zaptor-ids:' } | ForEach-Object { Write-Host $_ }
 Write-Host "IDS sensor running. Alerts: wslc logs -f $Name    Stop (wipes alerts): wslc stop $Name" -ForegroundColor Green
+if ($FlowLog) { Write-Host "Connection log (inward side, RAM): wslc exec $Name /usr/local/bin/zaptor-ids.sh flows" -ForegroundColor Green }
 
 if ($Follow) { wslc logs -f $Name }

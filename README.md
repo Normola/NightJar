@@ -77,6 +77,7 @@ It creates the `tor-data` volume and the `--internal` network `zaptor-int` if th
 
 ```powershell
 .\ids\run.ps1 -Follow     # Ctrl+C stops following, not the sensor
+.\ids\run.ps1 -FlowLog    # optional: inward-side connection log in RAM (see ids/README.md)
 ```
 
 It reports anything that tries to get around Tor. Restart it whenever you restart the gateway, because it lives in the gateway's network namespace. See [ids/README.md](ids/README.md).
@@ -245,6 +246,7 @@ These are offline unit tests that use only the Python standard library. `build.p
   - every rule has a test case;
   - rules are listen-only (`alert`/`pass`) and rate-limited, and `pass` rules are limited to link-local ICMPv6 housekeeping;
   - alert-only logging with no payloads;
+  - the optional connection log runs without rules, on the internal interface only, logs connections and DNS only (no payloads, TLS or HTTP), has its own capture group, is off by default, and is wiped with the alerts;
   - only `NET_RAW`/`NET_ADMIN`, the gateway's namespace, and a RAM tmpfs;
   - the real entrypoint, run against stub commands, relays only rule IDs and messages and wipes its logs.
 - **Repo hygiene:**
@@ -252,7 +254,7 @@ These are offline unit tests that use only the Python standard library. `build.p
   - No user-profile paths, real email addresses or public DNS resolvers.
   - Container files use LF line endings.
 
-The suite was mutation-checked: each of 81 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges, 14 for the sandboxed browser, 28 for ZAP's desktop UI and the shared relay). When you add a safeguard, add a test that fails without it.
+The suite was mutation-checked: each of 95 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges, 14 for the sandboxed browser, 28 for ZAP's desktop UI and the shared relay, 14 for the IDS connection log). When you add a safeguard, add a test that fails without it.
 
 The entrypoint tests need bash. On Windows they use Git Bash, or you can set `ZAPTOR_BASH`. Without bash, those tests are reported as skipped, not passed.
 

@@ -13,7 +13,7 @@ FROM alpine:${ALPINE_VERSION}
 # build.ps1 passes a daily UPDATE_STAMP so this layer is rebuilt at least daily.
 ARG UPDATE_STAMP=unset
 RUN apk upgrade --no-cache \
- && apk add --no-cache suricata tini libcap-utils \
+ && apk add --no-cache suricata tini jq libcap-utils \
  && addgroup -S -g 10101 zaptor-ids \
  && adduser -S -D -H -u 10101 -G zaptor-ids -h /nonexistent -s /sbin/nologin zaptor-ids \
  && setcap cap_net_raw,cap_net_admin=eip "$(readlink -f /usr/bin/suricata)" \
@@ -26,7 +26,7 @@ RUN apk upgrade --no-cache \
  && chmod 755 /etc/suricata \
  && chmod 644 /etc/suricata/*.config
 
-COPY --chown=root:root suricata.yaml zaptor.rules /etc/zaptor-ids/
+COPY --chown=root:root suricata.yaml flowlog.yaml zaptor.rules /etc/zaptor-ids/
 COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/zaptor-ids.sh
 
 ENV TZ=UTC \

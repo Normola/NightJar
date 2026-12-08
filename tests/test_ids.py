@@ -195,9 +195,15 @@ class IdsEntrypoint(unittest.TestCase):
     """Runs the real ids/entrypoint.sh with stub `suricata` and `ip` commands."""
 
     STUB_SURICATA = r"""#!/bin/sh
-printf '%s\n' "$@" > "$TEST_ARGS"
 prev=''; log=''
 for a in "$@"; do [ "$prev" = "-l" ] && log=$a; prev=$a; done
+case " $* " in *" --disable-detection "*)
+  # connection-log instance: record its args, write a record, run until killed
+  printf '%s\n' "$@" > "$TEST_ARGS.flow"
+  printf '{"event_type":"flow","src_ip":"172.30.99.10","dest_ip":"172.30.99.2"}\n' > "$log/flows.json"
+  exec sleep 30 ;;
+esac
+printf '%s\n' "$@" > "$TEST_ARGS"
 printf '{"event_type":"alert","src_ip":"172.30.99.10","dest_ip":"172.30.99.2","dest_port":80,"alert":{"action":"allowed","gid":1,"signature_id":9100001,"rev":1,"signature":"ZAPTOR client TCP to the gateway","severity":1}}\n' > "$log/eve.json"
 printf 'secret target detail\n' > "$log/other.log"
 sleep 1
@@ -306,3 +312,99 @@ exit 0
         r = self.run_ep("live", TOR_GW_IP="tor-gw")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("must be an IPv4 address", r.stderr)
+
+    def flow_args(self):
+        f = Path(str(self.args_file) + ".flow")
+        return f.read_text(encoding="utf-8").splitlines() if f.exists() else None
+
+    def test_no_connection_log_by_default(self):
+        r = self.run_ep("live")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.flow_args(), "the connection log must be opt-in")
+
+    def test_connection_log_internal_interface_only(self):
+        r = self.run_ep("live", ZAPTOR_FLOWLOG="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        a = self.flow_args()
+        self.assertIsNotNone(a, "connection log did not start")
+        # Only the internal side: the outside interface would record guards.
+        self.assertEqual([x for x in a if x.startswith("--af-packet")], ["--af-packet=eth1"])
+        for want in ("--disable-detection", "/etc/zaptor-ids/flowlog.yaml"):
+            self.assertIn(want, a)
+        self.assertNotIn("/etc/zaptor-ids/zaptor.rules", a)
+        self.assertEqual(a[a.index("-l") + 1], self.p(self.log) + "/flows", "must log into the RAM log dir")
+        # The alert sensor still watches both sides.
+        main = self.suricata_args()
+        self.assertIn("--af-packet=eth0", main)
+        self.assertIn("--af-packet=eth1", main)
+
+    def test_connection_log_wiped_and_not_relayed(self):
+        r = self.run_ep("live", ZAPTOR_FLOWLOG="1")
+        self.assertNotIn('"event_type":"flow"', r.stdout + r.stderr)
+        self.assertIn("wiping RAM-backed logs", r.stdout)
+        self.assertEqual(list(self.log.iterdir()), [], "connection log must be deleted after the wipe")
+
+    def test_refuses_bad_flowlog_value(self):
+        r = self.run_ep("live", ZAPTOR_FLOWLOG="yes")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ZAPTOR_FLOWLOG must be 0 or 1", r.stderr)
+        self.assertIsNone(self.suricata_args())
+
+
+class FlowLogConfig(unittest.TestCase):
+    """ids/flowlog.yaml: metadata only, its own capture group."""
+
+    def setUp(self):
+        self.y = read("ids/flowlog.yaml")
+        self.code = "\n".join(l.split("#", 1)[0] for l in self.y.splitlines())
+
+    def test_listen_only(self):
+        self.assertRegex(self.y, r"(?m)^host-mode: sniffer-only$")
+        self.assertNotRegex(self.code, r"(?i)nfq|ipfw|copy-mode|copy-iface|\bips\b")
+
+    def test_only_flow_and_dns_records(self):
+        self.assertEqual(len(re.findall(r"(?m)^\s*- eve-log:", self.code)), 1)
+        types = re.search(r"types:\n((?:\s{8}- .*\n)+)", self.code).group(1)
+        self.assertEqual(re.findall(r"(?m)^\s{8}- (\S+?):?$", types), ["flow", "dns"])
+        self.assertNotRegex(self.code, r"(?m)^\s*(payload|packet|http-body|tagged-packets|metadata)\s*:\s*yes")
+        self.assertNotRegex(self.code, r"(?m)^\s*- (pcap-log|file-store|fast|stats|http-log|tls-log|dns-log|alert)\s*:?")
+
+    def test_no_tls_or_http_details(self):
+        self.assertRegex(self.code, r"http:\n\s+enabled: no")
+        self.assertRegex(self.code, r"tls:\n\s+enabled: no")
+
+    def test_no_sockets_or_remote_anything(self):
+        self.assertRegex(self.code, r"unix-command:\n\s+enabled: no")
+        self.assertRegex(self.code, r"stats:\n\s+enabled: no")
+        self.assertRegex(self.code, r"syslog:\n\s+enabled: no")
+        self.assertNotRegex(self.code, r"https?://")
+
+    def test_own_capture_group(self):
+        # A shared fanout group would split packets and blind the alert rules.
+        # The alert sensor watches several interfaces, and one group can't
+        # span interfaces, so it sets no cluster-id: Suricata then numbers
+        # its groups 1, 2, ... The connection log takes a high, fixed one.
+        mine = int(re.search(r"cluster-id:\s*(\d+)", self.code).group(1))
+        self.assertGreaterEqual(mine, 50)
+        alert_code = "\n".join(l.split("#", 1)[0] for l in read("ids/suricata.yaml").splitlines())
+        self.assertNotRegex(alert_code, r"cluster-id")
+
+    def test_logs_to_ram_dir(self):
+        self.assertRegex(self.code, r"(?m)^default-log-dir: /var/log/zaptor-ids/flows$")
+
+    def test_shipped_and_tooled(self):
+        d = read("ids/Dockerfile")
+        self.assertIn("flowlog.yaml", d)
+        self.assertRegex(d, r"apk add --no-cache [^\n]*\bjq\b")
+
+    def test_flows_mode_reads_ram_file_only(self):
+        ep = read("ids/entrypoint.sh")
+        block = ep.split("\nflows)\n", 1)[1].split("\n    ;;", 1)[0]
+        self.assertIn('"$FLOW_DIR/flows.json"', block)
+        self.assertNotRegex(block, r"\becho\b[^\n]*\$\(|logger|>\s*/proc/1/fd")
+
+    def test_run_script_switch(self):
+        t = read("ids/run.ps1")
+        self.assertIn("[switch]$FlowLog", t)
+        self.assertIn('"ZAPTOR_FLOWLOG=$(if ($FlowLog) { 1 } else { 0 })"', t)
+        self.assertIn("wslc run @SafeFlags @envArgs $Image live", t)
