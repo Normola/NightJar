@@ -214,7 +214,7 @@ ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/
 ## Components
 
 - **Gateway** (this folder): Tor client, direct or through obfs4 bridges. Start it with `run.ps1`.
-- **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway, headless or with its desktop UI over VNC. Start it with `zap\run.ps1`.
+- **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway, headless or with its desktop UI over VNC, with curated SecLists wordlists built in. Start it with `zap\run.ps1`.
 - **Teardown** (`teardown.ps1`): stops everything in a safe order and keeps the entry guards.
 - **IDS sensor** ([ids/](ids/README.md)): Suricata inside the gateway's network namespace. It reports traffic that tries to get around Tor. Start it with `ids\run.ps1` after the gateway.
 - **Sandboxed browser** ([browser/](browser/README.md)): Tor Browser on the internal network behind the gateway, shown over VNC on `127.0.0.1`. Start it with `browser\run.ps1`.

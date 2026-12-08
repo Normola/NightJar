@@ -61,7 +61,7 @@ if (-not (Get-Command $Engine -ErrorAction SilentlyContinue)) {
 # can corrupt option values.
 $required = @{
     tor = @('Dockerfile', 'torrc', 'healthcheck.sh', 'tor-entrypoint.sh')
-    zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js', 'zap/openbox-rc.xml', 'zap/checks/gui-selftest.py')
+    zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js', 'zap/openbox-rc.xml', 'zap/checks/gui-selftest.py', 'zap/wordlists/seclists.lock', 'zap/wordlists/custom/README.md')
     ids = @('ids/Dockerfile', 'ids/entrypoint.sh', 'ids/suricata.yaml', 'ids/zaptor.rules')
     browser = @('browser/Dockerfile', 'browser/entrypoint.sh', 'browser/openbox-rc.xml', 'browser/checks/selftest.py')
 }
@@ -199,6 +199,9 @@ if ($targets -contains 'zap') {
     Assert-Check 'VNC display tools present' (Test-InImage $ZapTag 'command -v Xvnc && command -v vncpasswd && command -v websockify && command -v openbox && [ -f /etc/zaptor/openbox-rc.xml ]')
     Assert-Check 'noVNC page loads nothing external' (Test-InImage $ZapTag '! grep -hoiE "(src|href)=.?https?://" /usr/share/novnc/*.html')
     Assert-Check 'noVNC forced to viewer-side scaling' (Test-InImage $ZapTag 'grep -q "\"resize\": \"scale\"" /usr/share/novnc/mandatory.json')
+    Assert-Check 'wordlists match the pinned lock (SHA-256)' (Test-InImage $ZapTag 'cd /opt/wordlists/seclists && n=$(grep -cE "^[0-9a-f]{64}  " /opt/wordlists/seclists.lock) && [ $n -gt 20 ] && grep -E "^[0-9a-f]{64}  " /opt/wordlists/seclists.lock | sha256sum -c --quiet -')
+    Assert-Check 'wordlists read-only for ZAP' (Test-InImage $ZapTag '! touch /opt/wordlists/seclists/x 2>/dev/null && ! touch /opt/wordlists/custom/x 2>/dev/null')
+    Assert-Check 'wordlists linked into Fuzzer and Forced Browse' (Test-InImage $ZapTag 'h=/opt/zaptor-home/.ZAP; [ -L $h/fuzzers/seclists ] && [ -r $h/fuzzers/seclists/Fuzzing/special-chars.txt ] && [ -L $h/dirbuster/seclists-common.txt ] && [ -r $h/dirbuster/seclists-common.txt ]')
     Assert-Check 'gui refuses to run without RAM tmpfs' (Test-InImage $ZapTag 'echo 12345678 | /usr/local/bin/zaptor-entrypoint.sh setpass 2>&1 | grep -q "must be a RAM tmpfs"')
 }
 
@@ -247,6 +250,8 @@ if (($targets -contains 'zap') -and $failed -eq 0) {
             $mounts = (& $Engine exec $name sh -c 'grep -E " /(home/zap|tmp) " /proc/mounts' 2>$null) -join "`n"
             $onTmpfs = [bool]($mounts -split "`n" | Where-Object { $_ -match '^tmpfs /home/zap ' })
             Assert-Check 'ZAP home is on RAM tmpfs' @{ Ok = ($zapHome -match '/home/zap/\.ZAP' -and $onTmpfs); Out = "$zapHome`n$mounts" }
+            $wl = (& $Engine exec $name sh -c 'h=/home/zap/.ZAP; [ -L $h/fuzzers/seclists ] && [ -L $h/dirbuster/seclists-common.txt ] && [ -r $h/dirbuster/seclists-common.txt ] && echo linked' 2>&1) -join ''
+            Assert-Check 'wordlists linked in the RAM home (as links, no copy)' @{ Ok = ($wl -match 'linked'); Out = $wl }
         }
         & $Engine stop $name *> $null
         $log = (& $Engine logs $name 2>&1) -join "`n"

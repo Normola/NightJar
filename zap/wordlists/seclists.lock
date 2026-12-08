@@ -1,0 +1,35 @@
+# SecLists (MIT licence, https://github.com/danielmiessler/SecLists), curated subset.
+# The ZAP image build fetches exactly these files at this commit over HTTPS and
+# refuses to build unless every SHA-256 matches. To change the set or update:
+# edit the list, then regenerate the hashes from the new commit (git show).
+commit d768eca266c5332ba677e03db1a7f4b41e4e1eb4
+3dbdc93d5f8829de0941744841730a09c106d0732e5ae0e98ca1d77be7ded66c  LICENSE
+47fb86ca6fb3f97e5491161581900d6d99851fb16764eacddf16aa85617c956a  Discovery/Web-Content/common.txt
+215bacfe96db21647fd18a762be51047901b16adb86a25d4a82c7c0dcd0c39ed  Discovery/Web-Content/quickhits.txt
+06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f  Discovery/Web-Content/raft-small-directories.txt
+226eaa23b54107ba5eb4c0c0bc415b6c8ce7289109b05591908d695757c019a2  Discovery/Web-Content/raft-small-files.txt
+1aadf7dafde5ca68f5e5160c9206f7be6f6fc701775cdea30ba01bbb6d8db8ad  Discovery/Web-Content/raft-small-words.txt
+a9626959f818d9e198259665c5a88053b7b061c538f46da215d172bcba305fe9  Discovery/Web-Content/raft-medium-directories.txt
+0a0ae977d8227256d4c4f3a2b96ddbe620c37bba861fe3d28eb529e1aa929e14  Discovery/Web-Content/raft-medium-files.txt
+575a6d7432de3662d22387b1dc194fd5aab72aa777aad9e1a5353fccef78c468  Discovery/Web-Content/web-extensions.txt
+91f7e457415ffd0e4278d13887804036b62240a135a022a6fd6e831a7151899f  Discovery/Web-Content/burp-parameter-names.txt
+38db856024fd1cd858ad9e695c443e09038d2e29737eedc321749d92fdf4accd  Discovery/Web-Content/graphql.txt
+7860e451bec345a022018a4f76c820d2e7e130df480e31b80dc35dda06762a46  Discovery/Web-Content/api/api-endpoints.txt
+6a99a4ad2a774c61298deab5c158e7847da06c387ad8c2c2aaf2022ff2fcf861  Discovery/Web-Content/api/api-seen-in-wild.txt
+fa11d0d745e278754d2af09f928ee4e45f29d5934c576c92fde4866917393308  Discovery/Web-Content/api/objects.txt
+2f1954945fa0e2a27c1114cf9ec59e0fb57d51e259c882b92a2a929b94dddb3d  Discovery/Web-Content/api/actions.txt
+1b7ec661af015daa7d8d67d3c9032099275e346b503ec8686f8b7df4dca3ca69  Fuzzing/XSS/robot-friendly/XSS-Jhaddix.txt
+344b5f92e66607d578ab5cf70181466dca4383a343c6bbe0362f6c2724c2fcbc  Fuzzing/XSS/robot-friendly/XSS-Cheat-Sheet-PortSwigger.txt
+6c834cacfcbf17699d91d383a3af500116237d17df83b4c3498caaec5832eafb  Fuzzing/XSS/Polyglots/XSS-Polyglots.txt
+09e5930609e4ce0663505168432796881f493ec0e63643300166d36ed57d40ec  Fuzzing/Databases/SQLi/Generic-SQLi.txt
+99301faba9413833c02cf9d74a5a32a06482aea5b373f8e843edbca3ca2b0b7e  Fuzzing/Databases/SQLi/quick-SQLi.txt
+098c986d85783cf01dfdcec6d4d2b839d234c36a1f2e0dc2a130d7b3de4ba9a3  Fuzzing/Databases/SQLi/SQLi-Polyglots.txt
+f161a8cac3221bab78e89d96c8280c8aaea2d353835bc8777fb8fdf8611de0af  Fuzzing/Databases/SQLi/NoSQL.txt
+2fe4a8e45cb25ced4cd21344744c7821acdf050ce07bf3299d7ef3529cacf1a3  Fuzzing/LFI/LFI-Jhaddix.txt
+e8a3d8e9251ecea011d58994856fb7aae8c9ef9c074d97b3868afbe1240769af  Fuzzing/command-injection-commix.txt
+a662fb7f107b403beff0ae8287c24f5fd589d3e29f60b103a1a5dfa08ed8831d  Fuzzing/template-engines-expression.txt
+bda828ad9ab0449d2e9aa545a6596456c585400f0c4c0ed59ac1f6dbb8bf1614  Fuzzing/template-engines-special-vars.txt
+0542e81dea83030b07a10d54583ee73dc089b7981642743a8d65f3c1cd871796  Fuzzing/XXE-Fuzzing.txt
+35d0cac8294508c83d31bcdbd263464c78064ea719be4e5a54ce96f4f24d327c  Fuzzing/special-chars.txt
+d09799771e01d32cc6b0fdb64ed1e6b452a62a7df7490d6bfb143dc5a94f8411  Fuzzing/JSON.Fuzzing.txt
+b952dfffaf73d5deefa5ea5dd722fa08bc31d0ef3744454a520229040d8c82b1  Fuzzing/Unicode.txt

@@ -8,6 +8,29 @@
 #
 # Pin to a digest once you've pulled it:  ghcr.io/zaproxy/zaproxy:stable@sha256:...
 ARG ZAP_IMAGE=ghcr.io/zaproxy/zaproxy:stable
+ARG ALPINE_VERSION=3
+
+# --- Wordlists (build time only) ---------------------------------------------
+# A curated SecLists subset, fetched at the commit pinned in
+# wordlists/seclists.lock, over HTTPS only. The build fails unless the commit
+# and every file's SHA-256 match the lock. Nothing is fetched at runtime.
+FROM alpine:${ALPINE_VERSION} AS wordlists
+RUN apk add --no-cache git
+COPY wordlists/seclists.lock /tmp/seclists.lock
+RUN set -eu; \
+    commit=$(awk '$1 == "commit" { print $2 }' /tmp/seclists.lock); \
+    echo "$commit" | grep -Eqx '[0-9a-f]{40}' || { echo "seclists.lock: bad commit" >&2; exit 1; }; \
+    paths=$(awk '$1 ~ /^[0-9a-f]{64}$/ { print $2 }' /tmp/seclists.lock); \
+    git init -q /src; cd /src; \
+    git -c protocol.allow=never -c protocol.https.allow=always \
+        fetch -q --depth 1 --filter=blob:none https://github.com/danielmiessler/SecLists.git "$commit"; \
+    git sparse-checkout set --no-cone $paths; \
+    git -c protocol.allow=never -c protocol.https.allow=always checkout -q FETCH_HEAD; \
+    [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "SecLists: wrong commit" >&2; exit 1; }; \
+    grep -E '^[0-9a-f]{64}  ' /tmp/seclists.lock | sha256sum -c -; \
+    mkdir -p /out/seclists; tar -cf - $paths | tar -xf - -C /out/seclists; \
+    cp /tmp/seclists.lock /out/seclists.lock
+
 FROM ${ZAP_IMAGE}
 
 # Security updates for the base OS, Java and Firefox ESR (build time).
@@ -70,6 +93,23 @@ COPY --chown=root:root --chmod=0755 checks/fp-check.sh /opt/zaptor-checks/fp-che
 # Desktop UI: window manager config and the offline GUI self-test.
 COPY --chown=root:root --chmod=0644 openbox-rc.xml /etc/zaptor/openbox-rc.xml
 COPY --chown=root:root --chmod=0755 checks/gui-selftest.py /opt/zaptor-checks/gui-selftest.py
+# Wordlists, read-only in the image (not in the RAM home): the curated
+# SecLists subset plus your own lists from wordlists/custom/ (git-ignored, so
+# they never reach the repo or CI-published images). Linked into ZAP's
+# Fuzzer (~/.ZAP/fuzzers) and Forced Browse (~/.ZAP/dirbuster) folders; the
+# links are copied into the RAM home as links, so they cost no memory.
+COPY --from=wordlists --chown=root:root /out/ /opt/wordlists/
+COPY --chown=root:root wordlists/custom/ /opt/wordlists/custom/
+RUN set -eu; \
+    rm -f /opt/wordlists/custom/README.md; \
+    chmod -R u=rwX,go=rX /opt/wordlists; \
+    z=/home/zap/.ZAP; mkdir -p "$z/fuzzers" "$z/dirbuster"; \
+    ln -s /opt/wordlists/seclists "$z/fuzzers/seclists"; \
+    ln -s /opt/wordlists/custom "$z/fuzzers/custom"; \
+    for f in /opt/wordlists/seclists/Discovery/Web-Content/*.txt /opt/wordlists/seclists/Discovery/Web-Content/api/*.txt; do \
+      ln -s "$f" "$z/dirbuster/seclists-$(basename "$f")"; done; \
+    for f in /opt/wordlists/custom/*.txt; do if [ -e "$f" ]; then ln -s "$f" "$z/dirbuster/custom-$(basename "$f")"; fi; done; \
+    chown -h zap:zap "$z/fuzzers" "$z/dirbuster" "$z/fuzzers"/* "$z/dirbuster"/*
 # At runtime $HOME is an empty RAM tmpfs. Keep a copy of the image's home
 # (default scan policies, scripts) for entrypoint.sh to seed it from.
 RUN cp -a /home/zap /opt/zaptor-home

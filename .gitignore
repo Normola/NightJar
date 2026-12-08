@@ -17,6 +17,11 @@ passive-alerts*
 *.session.*
 *.db
 
+# --- Your own wordlists (can name targets or identify you) -------------------
+# Built into local images only; never committed, never in CI-built images.
+zap/wordlists/custom/*
+!zap/wordlists/custom/README.md
+
 # --- Packet captures and IDS output ------------------------------------------
 # The self-test pcaps are generated at build time and never stored.
 *.pcap

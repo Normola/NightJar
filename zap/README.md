@@ -178,6 +178,22 @@ What container settings can't do (`wslc` 3.0.5 has no `--read-only`, `--log-driv
 - Don't set `scanner.pluginHeader=true`, which adds an `X-ZAP-Scan-ID` header.
 - Don't set `spider.userAgent`, which overrides the User-Agent.
 
+## Wordlists
+
+The image includes a curated subset of [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, about 3.4 MB) and any lists you add yourself. All of them are read-only at `/opt/wordlists/`.
+
+- **Fuzzer:** Payloads > Add > File Fuzzers > `seclists` (or `custom`).
+- **Forced Browse:** the discovery lists appear as `seclists-<name>.txt` (your top-level `*.txt` files as `custom-<name>.txt`).
+
+What's included: web content discovery (`common`, `quickhits`, raft small and medium directories/files/words, `web-extensions`), API endpoints and objects, GraphQL paths, common parameter names, and fuzzing payloads (XSS, SQLi and NoSQLi, LFI, command injection, template injection, XXE, special characters, JSON, Unicode).
+
+How it's kept safe:
+- The build fetches them over HTTPS at the commit pinned in [wordlists/seclists.lock](wordlists/seclists.lock), and refuses to build unless that commit and every file's SHA-256 match. Nothing is downloaded at runtime.
+- They're linked into ZAP's RAM home, not copied, so they use no memory.
+- **Your own lists** go in [wordlists/custom/](wordlists/custom/README.md). That folder is git-ignored, so your lists never reach the repo or CI-built images (they can name your targets). Rebuild with `.\build.ps1 -Only zap` after changing them.
+- To change the SecLists set or update it: edit the lock's paths and commit, then regenerate the hashes from that commit.
+
+Brute-forcing through Tor is slow and loads volunteer-run exits. Start with the small lists and a low thread count.
 ## Leak tests (run after every change)
 
 With the gateway healthy and ZAP started by `.\run.ps1 daemon` (`$key` = the printed API key):
