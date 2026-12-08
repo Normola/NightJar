@@ -107,7 +107,7 @@ jobs:
     parameters:
       context: target
       type: url
-      source: sitestree
+      source: history               # ZAP 2.17 exports the sites tree as YAML only
       fileName: /zap/wrk/urls.txt
   - type: report
     parameters:

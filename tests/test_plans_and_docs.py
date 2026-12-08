@@ -47,6 +47,20 @@ class Plans(unittest.TestCase):
             self.assertRegex(t, rf"\b{k}:\s*{v}\b", f"{k} must be {v}")
         self.assertNotRegex(t, r"template:\s*modern", "modern report pulls Google Fonts")
 
+    def test_exports_valid_for_zap(self):
+        # ZAP 2.17 exports the sites tree as YAML only; anything else fails the
+        # plan (failOnError) before the outputs are written.
+        for p in PLANS:
+            t = strip_comments(p.read_text(encoding="utf-8"))
+            jobs = [j for j in re.split(r"(?m)^\s*- type:\s*", t)[1:] if j.startswith("export")]
+            self.assertTrue(jobs or "type: export" not in t, f"{p.name}: export jobs not parsed")
+            for job in jobs:
+                typ = re.search(r"\btype:\s*(\S+)", job).group(1)
+                src = re.search(r"source:\s*(\S+)", job)
+                if src and src.group(1).lower() == "sitestree":
+                    with self.subTest(plan=p.name):
+                        self.assertEqual(typ, "yaml", "sitestree export must be type yaml")
+
 
 class DocumentedCommands(unittest.TestCase):
     def run_commands(self):

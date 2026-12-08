@@ -94,7 +94,7 @@ python -I tools\har_api_endpoints.py out\traffic.har --from-js --json > out\js-e
 
 Outputs in `out\`:
 - `traffic.har`: every request and response.
-- `urls.txt`: the site tree.
+- `urls.txt`: every in-scope URL requested (from the history; ZAP 2.17 can export the site tree only as YAML).
 - `passive-alerts.json`: passive findings.
 
 `TARGET_SCOPE` must cover the API's subdomains, for example `api.example.com`. Otherwise the browser crawl won't fetch them.
