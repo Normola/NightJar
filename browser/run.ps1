@@ -122,61 +122,11 @@ wslc container inspect $Name *> $null
 if ($LASTEXITCODE -eq 0) { Stop-Run "a container named '$Name' already exists. Stop it first: wslc stop $Name" }
 
 # --- Relay: loopback listener -> wslc exec -> socat -> 127.0.0.1 inside ------
-Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.IO;
-using System.Net.Sockets;
-using System.Threading.Tasks;
-
-public static class NightjarRelay {
-    static readonly ConcurrentDictionary<int, Process> Procs = new ConcurrentDictionary<int, Process>();
-
-    // Copies with a flush after every chunk: the pipe to wslc is buffered,
-    // and VNC needs small messages delivered at once.
-    static async Task Copy(Stream src, Stream dst) {
-        var buf = new byte[65536];
-        int n;
-        while ((n = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0) {
-            await dst.WriteAsync(buf, 0, n).ConfigureAwait(false);
-            await dst.FlushAsync().ConfigureAwait(false);
-        }
-    }
-
-    public static void Pump(TcpClient client, string container, int innerPort) {
-        var psi = new ProcessStartInfo("wslc") {
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true
-        };
-        foreach (var a in new[] { "exec", "-i", container, "socat", "-", "TCP:127.0.0.1:" + innerPort })
-            psi.ArgumentList.Add(a);
-        Process p;
-        try { p = Process.Start(psi); } catch { client.Close(); return; }
-        Procs[p.Id] = p;
-        p.ErrorDataReceived += (s, e) => { };
-        p.BeginErrorReadLine();
-        client.NoDelay = true;
-        var ns = client.GetStream();
-        var up = Copy(ns, p.StandardInput.BaseStream);
-        var down = Copy(p.StandardOutput.BaseStream, ns);
-        Task.WhenAny(up, down).ContinueWith(_ => {
-            try { client.Close(); } catch { }
-            try { if (!p.HasExited) p.Kill(); } catch { }
-            Process gone; Procs.TryRemove(p.Id, out gone);
-        });
-    }
-
-    public static void KillAll() {
-        foreach (var p in Procs.Values) { try { if (!p.HasExited) p.Kill(); } catch { } }
-        Procs.Clear();
-    }
-}
-'@
+. (Join-Path $PSScriptRoot '..\lib\vnc-relay.ps1')
 
 # Bind first, so a busy port fails before anything starts. Loopback ONLY.
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
-try { $listener.Start() } catch { Stop-Run "127.0.0.1:$Port is in use. Pick another with -Port." }
+$listener = New-LoopbackListener $Port
+if (-not $listener) { Stop-Run "127.0.0.1:$Port is in use. Pick another with -Port." }
 
 $started = $false
 try {
@@ -185,26 +135,10 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-Run 'the browser container did not start' }
     $started = $true
 
-    # Random VNC password (VNC uses 8 characters), passed on stdin only.
-    $alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-    $password = -join (1..8 | ForEach-Object { $alphabet[[Security.Cryptography.RandomNumberGenerator]::GetInt32($alphabet.Length)] })
-    $psi = [Diagnostics.ProcessStartInfo]::new('wslc')
-    foreach ($a in @('exec', '-i', $Name, '/usr/local/bin/nightjar-browser', 'setpass')) { $psi.ArgumentList.Add($a) }
-    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $sp = [Diagnostics.Process]::Start($psi)
-    $sp.StandardInput.WriteLine($password); $sp.StandardInput.Close()
-    $spOut = $sp.StandardOutput.ReadToEnd() + $sp.StandardError.ReadToEnd(); $sp.WaitForExit()
-    if ($sp.ExitCode -ne 0) { Stop-Run "could not set the VNC password: $spOut" }
+    # Random VNC password, passed on stdin only (see lib/vnc-relay.ps1).
+    try { $password = Set-VncPassword $Name @('/usr/local/bin/nightjar-browser', 'setpass') } catch { Stop-Run $_ }
 
-    # Wait for the display (noVNC answering on 127.0.0.1 inside the container).
-    $ready = $false
-    for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
-        Start-Sleep -Seconds 1
-        wslc exec $Name socat -u OPEN:/dev/null "TCP:127.0.0.1:$InnerPort" *> $null
-        $ready = ($LASTEXITCODE -eq 0)
-    }
-    if (-not $ready) {
+    if (-not (Wait-InnerPort $Name $InnerPort)) {
         Write-Host ((wslc logs $Name 2>&1) -join "`n")
         Stop-Run 'the display did not come up (log above)'
     }
@@ -223,22 +157,9 @@ try {
     if ($Viewer -eq 'web' -and -not $NoOpen) { Start-Process $url }
 
     # Serve until Ctrl+C or the container stops.
-    $lastCheck = [DateTime]::UtcNow
-    while ($true) {
-        if ($listener.Pending()) {
-            [NightjarRelay]::Pump($listener.AcceptTcpClient(), $Name, $InnerPort)
-            continue
-        }
-        Start-Sleep -Milliseconds 50
-        if (([DateTime]::UtcNow - $lastCheck).TotalSeconds -ge 5) {
-            $lastCheck = [DateTime]::UtcNow
-            wslc container inspect $Name *> $null
-            if ($LASTEXITCODE -ne 0) { Write-Host 'The browser container has stopped.'; break }
-        }
-    }
+    Invoke-RelayLoop $listener $Name $InnerPort
 } finally {
-    $listener.Stop()
-    [NightjarRelay]::KillAll()
+    Stop-Relay $listener
     if ($started) {
         wslc container inspect $Name *> $null
         if ($LASTEXITCODE -eq 0) {

@@ -16,12 +16,15 @@ The network and DNS layers are not optional. ZAP's HTTP/2 client and its pass-th
 **Add-ons removed:**
 - `ascanrulesBeta`. Rule 10107 sends local interface IPs to the target. Rule 90028 sends CONNECT requests, which resolve DNS locally.
 - `invoke` (runs external programs without the proxy).
+- `hud` (injects ZAP's scripts into target pages; not audited).
+- `onlineMenu` (links to zaproxy.org that open in a browser outside ZAP's proxy).
+- Webswing (the browser-based UI, which would need its own network listener).
 
 **Add-ons kept but neutralised:**
 - `callhome` is mandatory: ZAP 2.17 won't start without it (confirmed by a test run).
   - Its telemetry is off through `-silent` and `callhome.tel.enabled=false`.
   - Its update checks are off through `-silent` and `start.*=false`.
-  - Its news feed is only used by `quickstart`, which isn't installed.
+  - Its news feed is fetched by `quickstart`, which is installed (it is the desktop UI's start page). `-silent` stops the fetch; the desktop UI self-test in `build.ps1` checks that ZAP makes no request while idle.
   - Anything that still got through would go via Tor, carrying a random ID that's new for each container.
 - `oast` has to stay, because `ascanrules` depends on it and active scanning stops working without it.
 - `activeScanService=None`.
@@ -53,6 +56,7 @@ The network and DNS layers are not optional. ZAP's HTTP/2 client and its pass-th
                         (default net +       │ zaptor-int (172.30.99.0/24, --internal)
                          zaptor-int)         │
                                   [zap] 172.30.99.10   (no other network)
+                                  recon/plan .11, gui .12, browser .20
 
  [zaptor-ids] shares tor-gw's network namespace and watches both sides (see ../ids/README.md)
 ```
@@ -123,6 +127,28 @@ What the flags do:
 | `--stop-timeout 60` | time for ZAP to stop and for the wipe to run |
 | `--rm` | one fresh container per target. Several rules (20019, 20018, 40048, 40003) reuse a per-process token, which would link scans of different targets. |
 | no `-p` | nothing reachable from the host. Drive daemon-mode ZAP from another container on `zaptor-int`. |
+
+## Desktop UI (gui mode)
+
+```powershell
+.\run.ps1 gui                    # opens http://127.0.0.1:6082/vnc.html in your Windows browser
+.\run.ps1 gui -Viewer native     # for a VNC viewer app: connect it to 127.0.0.1:6082
+.\run.ps1 gui -Geometry 1920x1080
+```
+
+How it is shown:
+- ZAP's desktop runs on a VNC display (Xvnc + noVNC) that listens on `127.0.0.1` **inside** the container. Nothing is published.
+- `run.ps1` listens on Windows `127.0.0.1:<Port>` (loopback only, only while it runs) and carries each connection into the container through `wslc exec` ([../lib/vnc-relay.ps1](../lib/vnc-relay.ps1)).
+- The VNC password is random for each run and goes to the container on stdin, not in its environment. No clipboard in either direction, and the viewer can't resize the desktop (that would pass your window size in). Screen sizes are limited to a few common ones.
+- ZAP's proxy and API listen on `127.0.0.1` inside the container only.
+- The session is not persisted (`database.newsession=3`, no prompt). It lives in the RAM home and is wiped on exit like every other mode.
+- Save reports to `/zap/wrk`, which is `zap\out\` on Windows.
+
+What to watch:
+- **The UI can change what other modes lock.** Options > Network (SOCKS proxy, remote DNS, HTTP proxy, pass-through hosts), the User-Agent, the `X-ZAP-Scan-ID` header, add-ons. The network still fails closed (the container has no route out except the gateway), but a wrong setting can still identify you: a custom User-Agent, the scan header, or a SOCKS setting with local DNS (which fails, but tries). `run.ps1` refuses to start if ZAP comes up with different values, then checks them through ZAP's API every 15 seconds and prints a warning while any differ.
+- **Don't install add-ons from the Marketplace.** Updates and the marketplace are off, and add-ons installed during a session are reported as drift, since they haven't been audited.
+- **Browsers you launch from ZAP** (Manual Explore) use the hardened Firefox profile, the same as the recon plan.
+- Stop with Ctrl+C in the `run.ps1` window, File > Exit in ZAP, or `..\teardown.ps1`.
 
 ### What happens to scan data in memory
 

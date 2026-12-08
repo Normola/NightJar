@@ -11,6 +11,8 @@ Files:
 - `zap/`: ZAP behind the gateway. Start it only with `zap/run.ps1`.
 - `ids/`: Suricata leak-detection sensor in the gateway's network namespace. Start it only with `ids/run.ps1`.
 - `browser/`: sandboxed Tor Browser behind the gateway, shown over VNC. Start it only with `browser/run.ps1`.
+- `lib/vnc-relay.ps1`: the loopback relay shared by `browser/run.ps1` and `zap/run.ps1 gui`.
+- `teardown.ps1`: stops clients, then the IDS, then the gateway. Never removes the `tor-data` volume.
 
 ## Prime directive: anonymity first
 
@@ -25,7 +27,7 @@ Files:
 ### Network path
 - All application traffic goes through Tor. No container other than the gateway may have a route to the internet. Clients belong on an `--internal` network whose only exit is the gateway.
 - Never publish ports to the host (`-p` / `--publish`) for 9050, 5353, 9051 or any future TransPort. Never bind ControlPort anywhere except `127.0.0.1`.
-  - The one approved exception to "no port reachable from the host": `browser/run.ps1` listens on Windows `127.0.0.1` (loopback only, only while it runs) and relays each connection into the browser container through `wslc exec`. The container itself publishes nothing and listens only on its own `127.0.0.1`; the display needs a per-run random password. Any other host-reachable port, or binding this one beyond loopback, needs the user's approval.
+  - The one approved exception to "no port reachable from the host": `browser/run.ps1` and `zap/run.ps1 gui` (through `lib/vnc-relay.ps1`) listen on Windows `127.0.0.1` (loopback only, only while they run) and relay each connection into their container through `wslc exec`. In gui mode ZAP's proxy and API also listen only on the container's `127.0.0.1`, and `zap/run.ps1` must keep checking ZAP's live settings and warning on drift. The container itself publishes nothing and listens only on its own `127.0.0.1`; the display needs a per-run random password. Any other host-reachable port, or binding this one beyond loopback, needs the user's approval.
 - No direct or clearnet fallbacks. If Tor is down, traffic must fail closed, not route around it.
 - No IPv6 paths that bypass Tor. Disable IPv6 on client networks unless Tor handles it explicitly.
 - Don't add UDP traffic that Tor can't carry (QUIC/HTTP3, NTP, STUN/WebRTC, mDNS, SSDP, LLMNR).

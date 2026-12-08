@@ -108,10 +108,14 @@ python -I tools\har_api_endpoints.py out\traffic.har --from-js    # plus endpoin
 
 # ZAP as a daemon you drive through its API (prints the API key)
 .\run.ps1 daemon
+
+# ZAP's desktop UI in a tab of your Windows browser (noVNC)
+.\run.ps1 gui
 ```
 
 - ZAP's working state stays in RAM and is wiped when it exits.
 - Results go to `zap\out\`, which git ignores.
+- `gui` mode shows ZAP's desktop over VNC the same way as the browser below: a one-time password, `127.0.0.1` only, and nothing published. The desktop UI lets you change settings the other modes lock, so `run.ps1` checks ZAP's live settings every 15 seconds and warns if any differ. See [zap/README.md](zap/README.md#desktop-ui-gui-mode).
 - Only scan targets you're authorised to test, and keep the load low: Tor exits are run by volunteers.
 
 ### 7. Browse with the sandboxed Tor Browser (optional)
@@ -126,12 +130,13 @@ Tor Browser runs in a container on the internal network, so the gateway is its o
 ### 8. Stop
 
 ```powershell
-wslc stop zap          # if running as a daemon; wipes ZAP's RAM state
-wslc stop zaptor-ids   # wipes the alerts held in RAM
-wslc stop tor-gw       # entry guards stay in the tor-data volume
+.\teardown.ps1                 # browser and ZAP, then the IDS sensor, then the gateway
+.\teardown.ps1 -RemoveNetwork  # also remove the zaptor-int network
 ```
 
-The browser stops with Ctrl+C in its `run.ps1` window (or `wslc stop nightjar-browser`).
+Each container is stopped gracefully, so its RAM wipe runs. Clients go first, so the IDS keeps watching until they are gone. The `tor-data` volume (entry guards) is never removed; delete it yourself only if you mean to (`wslc volume rm tor-data`).
+
+The browser and ZAP's desktop UI also stop with Ctrl+C in their `run.ps1` window.
 
 ### Bridges (obfs4)
 
@@ -184,6 +189,7 @@ The checks run inside the images with `--network none`, so they can't send any t
 - ZAP really starts with the SOCKS, User-Agent and RAM settings (asked through its API);
 - the browser fingerprint self-test passes;
 - every IDS rule fires on synthetic leak traffic and stays silent on normal Tor traffic;
+- ZAP's desktop UI, started for real against a fake gateway, comes up without a blocking dialog, makes no requests while idle, sends requests over SOCKS5 with remote DNS, listens on `127.0.0.1` only, and wipes its RAM on stop;
 - the sandboxed Tor Browser, started for real against a fake gateway, uses only the configured proxy, resolves nothing locally, isolates sites, makes no background requests, listens on nothing but `127.0.0.1`, and wipes its RAM on stop.
 
 ## CI and prebuilt images
@@ -207,7 +213,8 @@ ghcr.io/<owner>/nightjar-tor    ghcr.io/<owner>/nightjar-zap    ghcr.io/<owner>/
 ## Components
 
 - **Gateway** (this folder): Tor client, direct or through obfs4 bridges. Start it with `run.ps1`.
-- **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway. Start it with `zap\run.ps1`.
+- **ZAP** ([zap/](zap/README.md)): runs on the internal network behind the gateway, headless or with its desktop UI over VNC. Start it with `zap\run.ps1`.
+- **Teardown** (`teardown.ps1`): stops everything in a safe order and keeps the entry guards.
 - **IDS sensor** ([ids/](ids/README.md)): Suricata inside the gateway's network namespace. It reports traffic that tries to get around Tor. Start it with `ids\run.ps1` after the gateway.
 - **Sandboxed browser** ([browser/](browser/README.md)): Tor Browser on the internal network behind the gateway, shown over VNC on `127.0.0.1`. Start it with `browser\run.ps1`.
 
@@ -230,6 +237,9 @@ These are offline unit tests that use only the Python standard library. `build.p
   - the real entrypoint prints the locked policies (proxy pinned to the gateway with remote DNS, no updates, no onion-names fetch, no WebRTC/QUIC/DoH) and refuses gateway addresses that are names or public;
   - Xvnc and noVNC listen on `127.0.0.1` only, with a password, no clipboard and no remote resize;
   - `run.ps1`: internal network only, no capabilities, RAM-only state, no published ports or mounts, a loopback-only relay through `wslc exec`, and a password that never enters the container's config.
+- **ZAP desktop UI:** Xvnc and noVNC on `127.0.0.1` with a password, no clipboard and no remote resize; the HUD, online-menu add-on and Webswing removed; the session not persisted and no blocking start-up prompt; ZAP's proxy and API on `127.0.0.1`; `run.ps1` refuses to start, and warns while running, if ZAP's live settings differ from the locked ones (SOCKS, remote DNS, HTTP proxy, pass-throughs, User-Agent, scan header, new add-ons), and treats a missing value as a difference.
+- **Loopback relay** (`lib/vnc-relay.ps1`, shared by the browser and ZAP's UI): listens on loopback only, carries each connection through `wslc exec`, opens no network connections itself, and hands the CSPRNG password over stdin only.
+- **Teardown:** clients, then the IDS, then the gateway; graceful stops first; never removes the `tor-data` volume; removes the network only when asked.
 - **Updates:** every image upgrades its OS packages before installing, and `build.ps1` passes a daily stamp to every build.
 - **IDS sensor:**
   - every rule has a test case;
@@ -242,7 +252,7 @@ These are offline unit tests that use only the Python standard library. `build.p
   - No user-profile paths, real email addresses or public DNS resolvers.
   - Container files use LF line endings.
 
-The suite was mutation-checked: each of 53 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges, 14 for the sandboxed browser). When you add a safeguard, add a test that fails without it.
+The suite was mutation-checked: each of 81 deliberate regressions made it fail (21 for the gateway and ZAP, 10 for the IDS sensor, 8 for the sandbox, AvoidDiskWrites and bridges, 14 for the sandboxed browser, 28 for ZAP's desktop UI and the shared relay). When you add a safeguard, add a test that fails without it.
 
 The entrypoint tests need bash. On Windows they use Git Bash, or you can set `ZAPTOR_BASH`. Without bash, those tests are reported as skipped, not passed.
 

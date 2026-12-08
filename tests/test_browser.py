@@ -231,19 +231,19 @@ class BrowserRunScript(unittest.TestCase):
         self.assertNotRegex(self.code, r"--privileged|--cap-add|'--network',\s*'host'")
 
     def test_relay_listens_on_loopback_only(self):
-        self.assertIn("[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)", self.code)
-        self.assertNotRegex(self.code, r"IPAddress\]::(Any|IPv6Any)|0\.0\.0\.0|'\+'|http://\*")
+        # The relay itself is checked in tests/test_vnc_relay.py.
+        self.assertIn(r". (Join-Path $PSScriptRoot '..\lib\vnc-relay.ps1')", self.code)
+        self.assertIn("$listener = New-LoopbackListener $Port", self.code)
+        self.assertNotRegex(self.code, r"TcpListener|HttpListener|IPAddress\]::(Any|IPv6Any)|0\.0\.0\.0|'\+'|http://\*")
 
     def test_relay_goes_through_exec_not_network(self):
-        self.assertIn('"exec", "-i", container, "socat", "-", "TCP:127.0.0.1:" + innerPort', self.t)
+        self.assertIn("Invoke-RelayLoop $listener $Name $InnerPort", self.code)
         self.assertRegex(self.t, r"\$InnerPort = @\{ web = 6080; native = 5901 \}\[\$Viewer\]")
 
     def test_password_never_in_container_config(self):
         # Set through stdin (setpass), never as an env var or argument.
         self.assertNotRegex(self.code, r"'-e',\s*\"[^\"]*(?i:pass)")
-        self.assertIn("'/usr/local/bin/nightjar-browser', 'setpass'", self.t)
-        self.assertIn("$sp.StandardInput.WriteLine($password)", self.t)
-        self.assertIn("GetInt32(", self.t, "password must come from a CSPRNG")
+        self.assertIn("Set-VncPassword $Name @('/usr/local/bin/nightjar-browser', 'setpass')", self.code)
 
     def test_password_not_in_url(self):
         url = re.search(r'\$url = "([^"]+)"', self.t).group(1)
@@ -252,7 +252,7 @@ class BrowserRunScript(unittest.TestCase):
 
     def test_container_stopped_and_wiped_on_exit(self):
         fin = self.t.split("} finally {", 1)[1]
-        self.assertIn("$listener.Stop()", fin)
+        self.assertIn("Stop-Relay $listener", fin)
         self.assertIn("wslc stop $Name", fin)
 
 

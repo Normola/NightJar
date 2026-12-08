@@ -61,7 +61,7 @@ if (-not (Get-Command $Engine -ErrorAction SilentlyContinue)) {
 # can corrupt option values.
 $required = @{
     tor = @('Dockerfile', 'torrc', 'healthcheck.sh', 'tor-entrypoint.sh')
-    zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js')
+    zap = @('zap/Dockerfile', 'zap/entrypoint.sh', 'zap/firefox-zaptor.js', 'zap/openbox-rc.xml', 'zap/checks/gui-selftest.py')
     ids = @('ids/Dockerfile', 'ids/entrypoint.sh', 'ids/suricata.yaml', 'ids/zaptor.rules')
     browser = @('browser/Dockerfile', 'browser/entrypoint.sh', 'browser/openbox-rc.xml', 'browser/checks/selftest.py')
 }
@@ -195,6 +195,11 @@ if ($targets -contains 'zap') {
     Assert-Check 'Selenium Manager offline' (Test-InImage $ZapTag '[ "$SE_OFFLINE" = true ]')
     Assert-Check 'entrypoint refuses non-IP gateway' (Test-InImage $ZapTag 'TOR_SOCKS_HOST=tor-gw /usr/local/bin/zaptor-entrypoint.sh autorun x 2>&1 | grep -q "must be an IPv4 literal"')
     Assert-Check 'entrypoint refuses daemon without API key' (Test-InImage $ZapTag 'unset ZAP_API_KEY; /usr/local/bin/zaptor-entrypoint.sh daemon 2>&1 | grep -q "ZAP_API_KEY must be set"')
+    Assert-Check 'desktop add-ons removed (hud, onlineMenu), no Webswing' (Test-InImage $ZapTag '! ls /zap/plugin /home/zap/.ZAP/plugin 2>/dev/null | grep -Ei "^(hud|onlineMenu)-" && [ ! -e /zap/webswing ]')
+    Assert-Check 'VNC display tools present' (Test-InImage $ZapTag 'command -v Xvnc && command -v vncpasswd && command -v websockify && command -v openbox && [ -f /etc/zaptor/openbox-rc.xml ]')
+    Assert-Check 'noVNC page loads nothing external' (Test-InImage $ZapTag '! grep -hoiE "(src|href)=.?https?://" /usr/share/novnc/*.html')
+    Assert-Check 'noVNC forced to viewer-side scaling' (Test-InImage $ZapTag 'grep -q "\"resize\": \"scale\"" /usr/share/novnc/mandatory.json')
+    Assert-Check 'gui refuses to run without RAM tmpfs' (Test-InImage $ZapTag 'echo 12345678 | /usr/local/bin/zaptor-entrypoint.sh setpass 2>&1 | grep -q "must be a RAM tmpfs"')
 }
 
 # --- Start-up check: really start ZAP, with NO network at all ---------------
@@ -279,6 +284,37 @@ if (($targets -contains 'zap') -and $failed -eq 0) {
         Assert-Check 'build ID spoofed' @{ Ok = ($fp.buildID -eq '20181001000000'); Out = $fp.buildID }
         Write-Host ("  [info] screen={0} dpr={1} cores={2} touch={3} webgl={4} fonts={5}" -f `
             $fp.screen, $fp.devicePixelRatio, $fp.hardwareConcurrency, $fp.maxTouchPoints, $fp.webglRenderer, ($fp.fonts -join ','))
+    }
+}
+
+# --- Desktop UI self-test (zap/run.ps1 gui), with NO network ------------------
+# Starts the VNC display and ZAP's desktop UI against a fake gateway on
+# 127.0.0.1: the UI must come up without a blocking dialog, stay silent while
+# idle (no news feed, update or marketplace checks), send a request over SOCKS5
+# with remote DNS, listen on loopback only, and wipe its RAM files on stop.
+if (($targets -contains 'zap') -and $failed -eq 0) {
+    Write-Step "Desktop UI self-test for $ZapTag (offline, --network none)"
+    $raw = & $Engine run --rm --network none --hostname WORKSTATION --memory 4G `
+        --tmpfs '/home/zap:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=1536m' `
+        --tmpfs '/tmp:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m' `
+        --entrypoint python3 $ZapTag /opt/zaptor-checks/gui-selftest.py 2>&1
+    $line = $raw | Where-Object { $_ -match '^\{' } | Select-Object -Last 1
+    if (-not $line) {
+        Assert-Check 'desktop UI self-test ran' @{ Ok = $false; Out = ($raw -join "`n") }
+    } else {
+        $st = $line | ConvertFrom-Json
+        $site = 'www.gamma-selftest.example'
+        $ev = @($st.events)
+        Assert-Check 'display started (VNC password set)' @{ Ok = ($st.setpass_rc -eq 0 -and $st.display_ready); Out = ($st.entry_log_tail -join "`n") }
+        Assert-Check 'desktop UI starts and API answers (no blocking dialog)' @{ Ok = [bool]$st.api_up; Out = ($st.entry_log_tail -join "`n") }
+        if ($st.api_up) {
+            Assert-Check 'no requests while idle (phone-home)' @{ Ok = (@($st.idle_hosts).Count -eq 0); Out = "unexpected: $(@($st.idle_hosts) -join ', ')" }
+            Assert-Check 'desktop add-ons absent (hud, onlineMenu)' @{ Ok = (-not (@($st.addons) | Where-Object { $_ -in 'hud', 'onlineMenu' })); Out = (@($st.addons) -join ', ') }
+            Assert-Check 'SOCKS enabled in the desktop UI' @{ Ok = ("$($st.socks_enabled.isSocksProxyEnabled)" -eq 'true'); Out = $st.api_error }
+            Assert-Check 'request went over SOCKS5 with remote DNS' @{ Ok = ($ev.Count -gt 0 -and -not ($ev | Where-Object { $_.version -ne 5 -or $_.atyp -ne 3 -or $_.host -ne $site })); Out = ($ev | ConvertTo-Json -Compress) }
+        }
+        Assert-Check 'nothing listens outside 127.0.0.1' @{ Ok = (@($st.listeners).Count -gt 0 -and -not (@($st.listeners) | Where-Object { $_ -notmatch '^127\.' })); Out = (@($st.listeners) -join ', ') }
+        Assert-Check 'RAM wipe ran on stop' @{ Ok = [bool]$st.wiped; Out = ($st.entry_log_tail -join "`n") }
     }
 }
 

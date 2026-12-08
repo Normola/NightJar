@@ -19,6 +19,19 @@ ARG UPDATE_STAMP=unset
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold upgrade \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Desktop UI (zap/run.ps1 gui): an X server with VNC on 127.0.0.1 inside the
+# container, the noVNC page, and socat for run.ps1's relay. Nothing listens
+# on the container network.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      tigervnc-standalone-server tigervnc-tools novnc python3-websockify socat \
+ && apt-get clean && rm -rf /var/lib/apt/lists/* \
+ # noVNC: always scale on the viewer side ("remote" would send the host
+ # window's size to the desktop; Xvnc refuses that too).
+ && printf '{\n  "resize": "scale"\n}\n' > /usr/share/novnc/mandatory.json \
+ # Webswing (a web server for ZAP's GUI) is never used: VNC is.
+ && rm -rf /zap/webswing /zap/zap-webswing.sh
 USER zap
 
 # Remove add-ons that leak on their own:
@@ -27,6 +40,9 @@ USER zap
 #                    (local DNS). Not bundled by default; removed in case an
 #                    update pulled it in.
 #   invoke         = runs external programs that bypass the proxy
+#   hud            = injects ZAP's scripts into target pages (never audited)
+#   onlineMenu     = links to zaproxy.org, opened in a browser outside ZAP's
+#                    proxy (they would fail closed, but there's no use for it)
 # NOT removed: oast. ascanrules has a hard dependency on it, so without it
 # every active scan rule silently fails to load. It is neutralised in
 # entrypoint.sh instead (no external service, callback address = 127.0.0.1).
@@ -35,7 +51,9 @@ USER zap
 # callhome.tel.enabled=false / start.* = false; anything that still slipped
 # through would go via HttpSender (Tor), with a per-container random ID.
 RUN rm -f /zap/plugin/ascanrulesBeta-*.zap /zap/plugin/invoke-*.zap \
- && rm -rf /home/zap/.ZAP/plugin/ascanrulesBeta-* /home/zap/.ZAP/plugin/invoke-*
+          /zap/plugin/hud-*.zap /zap/plugin/onlineMenu-*.zap \
+ && rm -rf /home/zap/.ZAP/plugin/ascanrulesBeta-* /home/zap/.ZAP/plugin/invoke-* \
+           /home/zap/.ZAP/plugin/hud-* /home/zap/.ZAP/plugin/onlineMenu-*
 
 # Firefox (used by AJAX spider, DOM XSS rule, browser auth) gets hardened
 # default prefs for every profile Selenium creates: Tor Browser UA, no WebRTC,
@@ -49,6 +67,9 @@ RUN set -e; ff=$(dirname "$(readlink -f "$(command -v firefox-esr || command -v 
 # Browser fingerprint self-test (run by build.ps1 with --network none).
 COPY --chown=root:root --chmod=0644 checks/fingerprint.html /opt/zaptor-checks/fingerprint.html
 COPY --chown=root:root --chmod=0755 checks/fp-check.sh /opt/zaptor-checks/fp-check.sh
+# Desktop UI: window manager config and the offline GUI self-test.
+COPY --chown=root:root --chmod=0644 openbox-rc.xml /etc/zaptor/openbox-rc.xml
+COPY --chown=root:root --chmod=0755 checks/gui-selftest.py /opt/zaptor-checks/gui-selftest.py
 # At runtime $HOME is an empty RAM tmpfs. Keep a copy of the image's home
 # (default scan policies, scripts) for entrypoint.sh to seed it from.
 RUN cp -a /home/zap /opt/zaptor-home

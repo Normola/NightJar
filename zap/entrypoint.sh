@@ -3,6 +3,9 @@
 # Usage:
 #   daemon                -> headless ZAP with API on :8080 (needs ZAP_API_KEY)
 #   autorun <plan.yaml>   -> run an Automation Framework plan, then exit
+#   gui                   -> ZAP's desktop UI on a VNC display that listens on
+#                            127.0.0.1 inside the container (zap/run.ps1 gui)
+#   setpass               -> read the VNC password on stdin (zap/run.ps1 gui)
 #   <anything else>       -> passed to zap.sh after the anonymity flags
 set -euo pipefail
 
@@ -18,6 +21,26 @@ fi
 
 mode="${1:-daemon}"
 ZAP_PORT="${ZAP_PORT:-58431}"
+
+# VNC display for the desktop UI (gui mode). Everything listens on 127.0.0.1
+# INSIDE the container; zap/run.ps1 reaches it through `wslc exec`.
+VNC_DIR="$HOME/.vnc"
+VNC_PORT=5901
+WEB_PORT=6080
+DISPLAY_PIDS=""
+
+# Password arrives on stdin (never in env vars or the container config).
+if [ "$mode" = setpass ]; then
+  grep -qs " ${HOME%/} tmpfs " /proc/mounts || { echo "zaptor: $HOME must be a RAM tmpfs" >&2; exit 1; }
+  IFS= read -r pw || true
+  [ "${#pw}" -ge 8 ] || { echo "zaptor: VNC password must be at least 8 characters" >&2; exit 1; }
+  mkdir -p "$VNC_DIR"; chmod 0700 "$VNC_DIR"
+  umask 077
+  printf '%s\n' "$pw" | vncpasswd -f > "$VNC_DIR/passwd.tmp"
+  mv "$VNC_DIR/passwd.tmp" "$VNC_DIR/passwd"
+  echo "zaptor: VNC password set"
+  exit 0
+fi
 
 # API key: daemon mode needs one you know (to drive ZAP); other modes get a
 # random throwaway key so the API is never open without one.
@@ -87,6 +110,7 @@ user_args=("$@")
 case "$mode" in
   daemon)  user_args=("${@:2}") ;;
   autorun) user_args=() ;;   # takes only the plan path; extra args are ignored
+  gui)     user_args=() ;;   # takes no extra arguments
 esac
 for a in "${user_args[@]}"; do
   if [[ "$a" =~ $PROTECTED ]]; then
@@ -141,6 +165,37 @@ wipe_ram_dirs() {
 
 # Runs ZAP as a child (not exec) so we regain control when it exits or the
 # container is stopped, then wipes. Use --stop-timeout so there is time.
+# Desktop UI display: Xvnc on 127.0.0.1 only, password required, no
+# clipboard in either direction, and the viewer can't resize the desktop
+# (which would pass the host's window size in). Fixed, common sizes only.
+start_display() {
+  local i
+  is_tmpfs "$HOME" || { echo "zaptor: $HOME must be a RAM tmpfs (start with zap/run.ps1)" >&2; exit 1; }
+  is_tmpfs /tmp || { echo "zaptor: /tmp must be a RAM tmpfs (start with zap/run.ps1)" >&2; exit 1; }
+  case "${ZAPTOR_GEOMETRY:-}" in
+    1280x800|1400x900|1600x900|1920x1080) ;;
+    *) echo "zaptor: ZAPTOR_GEOMETRY must be 1280x800, 1400x900, 1600x900 or 1920x1080" >&2; exit 1 ;;
+  esac
+  for i in $(seq 1 120); do [ -s "$VNC_DIR/passwd" ] && break; sleep 0.5; done
+  [ -s "$VNC_DIR/passwd" ] || { echo "zaptor: no VNC password was set; start with zap/run.ps1 gui" >&2; exit 1; }
+  Xvnc :1 \
+    -interface 127.0.0.1 -rfbport "$VNC_PORT" -nolisten tcp \
+    -SecurityTypes VncAuth -PasswordFile "$VNC_DIR/passwd" \
+    -AcceptCutText=0 -SendCutText=0 -SendPrimary=0 -SetPrimary=0 \
+    -AcceptSetDesktopSize=0 \
+    -geometry "$ZAPTOR_GEOMETRY" -depth 24 -desktop ZAPTOR \
+    >"$HOME/xvnc.log" 2>&1 &
+  DISPLAY_PIDS="$!"
+  for i in $(seq 1 50); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.2; done
+  [ -S /tmp/.X11-unix/X1 ] || { cat "$HOME/xvnc.log" >&2; echo "zaptor: Xvnc did not start" >&2; exit 1; }
+  export DISPLAY=:1
+  openbox --config-file /etc/zaptor/openbox-rc.xml >"$HOME/openbox.log" 2>&1 &
+  DISPLAY_PIDS="$DISPLAY_PIDS $!"
+  websockify --web /usr/share/novnc 127.0.0.1:"$WEB_PORT" 127.0.0.1:"$VNC_PORT" >"$HOME/websockify.log" 2>&1 &
+  DISPLAY_PIDS="$DISPLAY_PIDS $!"
+  echo "zaptor: display ready on 127.0.0.1 inside the container (no network listener)"
+}
+
 run_zap() {
   local child rc
   if [ "${ZAPTOR_VERBOSE:-0}" = 1 ]; then
@@ -159,6 +214,8 @@ run_zap() {
   set -e
   trap - TERM INT
   echo "zaptor: ZAP exited (code $rc); wiping RAM-backed files"
+  # shellcheck disable=SC2086
+  [ -n "$DISPLAY_PIDS" ] && kill $DISPLAY_PIDS 2>/dev/null || true
   wipe_ram_dirs
   exit "$rc"
 }
@@ -168,6 +225,17 @@ case "$mode" in
     run_zap /zap/zap.sh "${HEAP_ARGS[@]}" -daemon -host 0.0.0.0 -port "${ZAP_PORT}" \
       -config api.addrs.addr.name='.*' -config api.addrs.addr.regex=true \
       "${user_args[@]}" "${ANON_ARGS[@]}"
+    ;;
+  gui)
+    start_display
+    # Proxy and API on 127.0.0.1 only: nothing on zaptor-int can reach them.
+    # The desktop otherwise blocks start-up on a modal "persist the session?"
+    # dialog (the API never comes up). Pre-answer it: do not persist (3; 1 is
+    # timestamped, 2 opens a Save dialog), so the session stays in the
+    # RAM-backed home and is wiped on exit.
+    run_zap /zap/zap.sh "${HEAP_ARGS[@]}" -host 127.0.0.1 -port "${ZAP_PORT}" \
+      -config database.newsession=3 -config database.newsessionprompt=false \
+      "${ANON_ARGS[@]}"
     ;;
   autorun)
     plan="${2:?usage: autorun /zap/wrk/plan.yaml}"

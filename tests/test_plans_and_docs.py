@@ -212,7 +212,8 @@ class RepoHygiene(unittest.TestCase):
         for rel in ("torrc", "healthcheck.sh", "tor-entrypoint.sh", "Dockerfile", "zap/Dockerfile", "zap/entrypoint.sh",
                     "zap/firefox-zaptor.js", "ids/Dockerfile", "ids/entrypoint.sh", "ids/suricata.yaml",
                     "ids/zaptor.rules", "browser/Dockerfile", "browser/entrypoint.sh", "browser/openbox-rc.xml",
-                    "browser/checks/selftest.py", *[str(p.relative_to(ROOT)) for p in PLANS]):
+                    "browser/checks/selftest.py", "zap/openbox-rc.xml", "zap/checks/gui-selftest.py",
+                    *[str(p.relative_to(ROOT)) for p in PLANS]):
             self.assertNotIn(b"\r", (ROOT / rel).read_bytes(), f"{rel} has CRLF")
 
 
