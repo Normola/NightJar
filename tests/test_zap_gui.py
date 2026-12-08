@@ -26,6 +26,17 @@ class ZapGuiImage(unittest.TestCase):
         self.assertIn('"resize": "scale"', self.t)
         self.assertIn("/usr/share/novnc/mandatory.json", self.t)
 
+    def test_only_zap_main_window_maximized(self):
+        # A maximized browser would show pages the exact display size.
+        rc = re.sub(r"<!--.*?-->", "", read("zap/openbox-rc.xml"), flags=re.S)
+        apps = re.findall(r"<application\b([^>]*)>(.*?)</application>", rc, re.S)
+        self.assertEqual(len(apps), 1)
+        attrs, body = apps[0]
+        self.assertIn('class="org-zaproxy-zap-ZAP"', attrs)
+        self.assertIn('type="normal"', attrs)
+        self.assertNotRegex(attrs, r'(name|class|title|role)="[^"]*[*?]', "no wildcard matches")
+        self.assertIn("<maximized>yes</maximized>", body)
+
     def test_display_files_installed(self):
         self.assertIn("openbox-rc.xml /etc/zaptor/openbox-rc.xml", self.t)
         self.assertIn("checks/gui-selftest.py /opt/zaptor-checks/gui-selftest.py", self.t)

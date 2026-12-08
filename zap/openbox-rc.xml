@@ -46,4 +46,13 @@
   <menu>
     <hideDelay>200</hideDelay>
   </menu>
+  <!-- Fill the display with ZAP's main window (noVNC then scales the display
+       to the viewer). ZAP's class only, normal windows only: its dialogs keep
+       their size, and Firefox started from ZAP is NOT maximized, so pages
+       never see the display size (resistFingerprinting rounds its window). -->
+  <applications>
+    <application class="org-zaproxy-zap-ZAP" type="normal">
+      <maximized>yes</maximized>
+    </application>
+  </applications>
 </openbox_config>

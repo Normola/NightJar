@@ -37,8 +37,10 @@ ENV TZ=UTC \
 
 USER zaptor-ids
 
+# Healthy only while the ALERT sensor runs (not just the optional connection
+# log). Exec form, no shell: a wrapping `sh -c` would match the pattern itself.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["sh", "-c", "pgrep -f /usr/bin/suricata >/dev/null"]
+  CMD ["pgrep", "-f", "^suricata -c /etc/zaptor-ids/suricata.yaml"]
 
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/zaptor-ids.sh"]
 CMD ["live"]

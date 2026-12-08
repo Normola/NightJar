@@ -152,6 +152,17 @@ class IdsDockerfile(unittest.TestCase):
         self.assertEqual(self.env.get("LANG"), "C.UTF-8")
         self.assertEqual(self.env.get("TOR_GW_IP"), "172.30.99.2")
 
+    def test_healthcheck_matches_alert_sensor(self):
+        # Exec form (no shell to match itself), anchored on how the
+        # entrypoint really starts the alert sensor.
+        m = re.search(r'HEALTHCHECK [^\n]*\\\n\s*CMD \["pgrep", "-f", "\^suricata -c ([^"]+)"\]', self.t)
+        self.assertTrue(m, "healthcheck must be exec-form pgrep anchored on the alert sensor")
+        ep = read("ids/entrypoint.sh")
+        conf = re.search(r"^CONF=(\S+)", ep, re.M).group(1)
+        self.assertEqual(m.group(1), conf)
+        self.assertIn('set -- -c "$CONF"', ep, "entrypoint must start suricata with -c $CONF first")
+        self.assertIn('suricata "$@" &', ep)
+
     def test_uid_matches_run_script(self):
         uid = re.search(r"adduser [^\n]*-u (\d+)", self.t).group(1)
         self.assertIn(f"uid={uid},gid={uid}", read("ids/run.ps1"))
