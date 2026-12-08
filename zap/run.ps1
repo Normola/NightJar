@@ -38,6 +38,13 @@
     Network, User-Agent, scan headers, add-ons). The network layer still
     fails closed, but every 15 s this script asks ZAP's API for the live
     settings and warns if any differ from the locked values.
+
+    -Clipboard turns on copy/paste in both directions (CLIPBOARD only; text that
+    is merely highlighted never crosses). Off by default. noVNC 1.3 never reads
+    your Windows clipboard by itself: text goes in only when you paste it into
+    its side-panel clipboard box. A native VNC viewer, though, sends whatever
+    you copy on Windows while it's connected. Anything you paste into a request
+    goes to the target through Tor.
 #>
 [CmdletBinding()]
 param(
@@ -61,7 +68,9 @@ param(
     # web: noVNC page in your Windows browser. native: raw VNC for a viewer app.
     [ValidateSet('web', 'native')]
     [string]$Viewer = 'web',
-    [switch]$NoOpen
+    [switch]$NoOpen,
+    # Copy/paste between Windows and ZAP (off by default; see .NOTES).
+    [switch]$Clipboard
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,7 +168,7 @@ switch ($Mode) {
         [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
         $ApiKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
         New-Item -ItemType Directory -Force $Out | Out-Null
-        $envArgs += @('-e', "ZAP_API_KEY=$ApiKey", '-e', "ZAPTOR_GEOMETRY=$Geometry")
+        $envArgs += @('-e', "ZAP_API_KEY=$ApiKey", '-e', "ZAPTOR_GEOMETRY=$Geometry", '-e', "ZAPTOR_CLIPBOARD=$(if ($Clipboard) { 1 } else { 0 })")
         $mounts = @('-v', "${Out}:/zap/wrk")     # for reports you save from the UI
         $cmd = @('gui')
         $SafeFlags = @('-d', '--name', 'zap-gui') + $SafeFlags
@@ -262,6 +271,10 @@ if ($Mode -eq 'gui') {
         Write-Host "  Password:  $password"
         Write-Host "  Listening on 127.0.0.1:$Port only. Save reports to /zap/wrk (= $Out)."
         Write-Host "  Don't change Options > Network/Connection, and don't install add-ons; this window warns if you do."
+        if ($Clipboard) {
+            Write-Host "  Clipboard is ON. With noVNC, paste into its side-panel clipboard box to send text in." -ForegroundColor Yellow
+            Write-Host "  A native VNC viewer sends everything you copy on Windows while connected: prefer -Viewer web." -ForegroundColor Yellow
+        }
         Write-Host "  Ctrl+C here, or File > Exit in ZAP, stops it and wipes its RAM."
         Write-Host ''
         if ($Viewer -eq 'web' -and -not $NoOpen) { Start-Process $url }

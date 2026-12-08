@@ -314,6 +314,8 @@ if (($targets -contains 'zap') -and $failed -eq 0) {
             Assert-Check 'request went over SOCKS5 with remote DNS' @{ Ok = ($ev.Count -gt 0 -and -not ($ev | Where-Object { $_.version -ne 5 -or $_.atyp -ne 3 -or $_.host -ne $site })); Out = ($ev | ConvertTo-Json -Compress) }
         }
         Assert-Check 'nothing listens outside 127.0.0.1' @{ Ok = (@($st.listeners).Count -gt 0 -and -not (@($st.listeners) | Where-Object { $_ -notmatch '^127\.' })); Out = (@($st.listeners) -join ', ') }
+        $xa = @($st.xvnc_args)
+        Assert-Check 'clipboard off by default (Xvnc flags)' @{ Ok = ($xa -contains '-AcceptCutText=0' -and $xa -contains '-SendCutText=0' -and $xa -contains '-SendPrimary=0' -and $xa -contains '-SetPrimary=0'); Out = ($xa -join ' ') }
         Assert-Check 'RAM wipe ran on stop' @{ Ok = [bool]$st.wiped; Out = ($st.entry_log_tail -join "`n") }
     }
 }

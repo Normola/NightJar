@@ -160,6 +160,14 @@ def main():
             pass
         time.sleep(5)
     result["listeners"] = listeners()
+    result["xvnc_args"] = []
+    for pid in os.listdir("/proc"):
+        try:
+            argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if argv and argv[0].endswith(b"Xvnc"):
+            result["xvnc_args"] = [a.decode("ascii", "replace") for a in argv if a]
 
     p.send_signal(signal.SIGTERM)
     try:

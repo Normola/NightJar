@@ -50,10 +50,26 @@ class ZapGuiEntrypoint(unittest.TestCase):
 
     def test_vnc_localhost_password_no_clipboard_no_resize(self):
         for f in ("-interface 127.0.0.1", "-nolisten tcp", "-SecurityTypes VncAuth", "-PasswordFile",
-                  "-AcceptCutText=0", "-SendCutText=0", "-SendPrimary=0", "-SetPrimary=0",
+                  '-AcceptCutText="$clip"', '-SendCutText="$clip"', "-SendPrimary=0", "-SetPrimary=0",
                   "-AcceptSetDesktopSize=0"):
             self.assertIn(f, self.display)
         self.assertNotRegex(self.display, r"SecurityTypes\s+\S*None")
+
+    def test_clipboard_off_unless_asked(self):
+        case = re.search(r'case "\$\{ZAPTOR_CLIPBOARD:-0\}" in\n(.*?)\n  esac', self.display, re.S)
+        self.assertTrue(case, "ZAPTOR_CLIPBOARD must default to 0")
+        body = case.group(1)
+        self.assertRegex(body, r"(?m)^\s*0\) clip=0 ;;")
+        self.assertRegex(body, r"(?m)^\s*1\) clip=1;")
+        self.assertRegex(body, r"(?m)^\s*\*\) .*exit 1 ;;", "anything else must be refused")
+        self.assertEqual(len(re.findall(r"clip=1", self.display)), 1)
+        self.assertNotRegex(self.display, r"-(SendPrimary|SetPrimary)=(1|\"?\$)", "PRIMARY never crosses")
+
+    def test_run_script_clipboard_switch_default_off(self):
+        t = read("zap/run.ps1")
+        self.assertIn("[switch]$Clipboard", t)
+        self.assertIn('"ZAPTOR_CLIPBOARD=$(if ($Clipboard) { 1 } else { 0 })"', t)
+        self.assertEqual(len(re.findall(r"ZAPTOR_CLIPBOARD=", t)), 1)
 
     def test_websockify_localhost_only(self):
         m = re.search(r"websockify .*", self.display).group(0)
@@ -171,7 +187,8 @@ class ZapGuiBuild(unittest.TestCase):
         self.assertIn("/opt/zaptor-checks/gui-selftest.py", t)
         for name in ("desktop UI starts and API answers (no blocking dialog)", "no requests while idle (phone-home)",
                      "desktop add-ons absent (hud, onlineMenu)", "request went over SOCKS5 with remote DNS",
-                     "desktop add-ons removed (hud, onlineMenu), no Webswing", "gui refuses to run without RAM tmpfs"):
+                     "desktop add-ons removed (hud, onlineMenu), no Webswing", "gui refuses to run without RAM tmpfs",
+                     "clipboard off by default (Xvnc flags)"):
             self.assertIn(name, t)
 
 

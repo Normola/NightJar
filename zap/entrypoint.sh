@@ -165,23 +165,30 @@ wipe_ram_dirs() {
 
 # Runs ZAP as a child (not exec) so we regain control when it exits or the
 # container is stopped, then wipes. Use --stop-timeout so there is time.
-# Desktop UI display: Xvnc on 127.0.0.1 only, password required, no
-# clipboard in either direction, and the viewer can't resize the desktop
-# (which would pass the host's window size in). Fixed, common sizes only.
+# Desktop UI display: Xvnc on 127.0.0.1 only, password required, and the
+# viewer can't resize the desktop (which would pass the host's window size
+# in). Fixed, common sizes only. No clipboard unless ZAPTOR_CLIPBOARD=1
+# (zap/run.ps1 gui -Clipboard), and even then only the CLIPBOARD selection:
+# PRIMARY (anything merely highlighted) never crosses in either direction.
 start_display() {
-  local i
+  local i clip
   is_tmpfs "$HOME" || { echo "zaptor: $HOME must be a RAM tmpfs (start with zap/run.ps1)" >&2; exit 1; }
   is_tmpfs /tmp || { echo "zaptor: /tmp must be a RAM tmpfs (start with zap/run.ps1)" >&2; exit 1; }
   case "${ZAPTOR_GEOMETRY:-}" in
     1280x800|1400x900|1600x900|1920x1080) ;;
     *) echo "zaptor: ZAPTOR_GEOMETRY must be 1280x800, 1400x900, 1600x900 or 1920x1080" >&2; exit 1 ;;
   esac
+  case "${ZAPTOR_CLIPBOARD:-0}" in
+    0) clip=0 ;;
+    1) clip=1; echo "zaptor: clipboard ON (CLIPBOARD selection only, both directions)" ;;
+    *) echo "zaptor: ZAPTOR_CLIPBOARD must be 0 or 1" >&2; exit 1 ;;
+  esac
   for i in $(seq 1 120); do [ -s "$VNC_DIR/passwd" ] && break; sleep 0.5; done
   [ -s "$VNC_DIR/passwd" ] || { echo "zaptor: no VNC password was set; start with zap/run.ps1 gui" >&2; exit 1; }
   Xvnc :1 \
     -interface 127.0.0.1 -rfbport "$VNC_PORT" -nolisten tcp \
     -SecurityTypes VncAuth -PasswordFile "$VNC_DIR/passwd" \
-    -AcceptCutText=0 -SendCutText=0 -SendPrimary=0 -SetPrimary=0 \
+    -AcceptCutText="$clip" -SendCutText="$clip" -SendPrimary=0 -SetPrimary=0 \
     -AcceptSetDesktopSize=0 \
     -geometry "$ZAPTOR_GEOMETRY" -depth 24 -desktop ZAPTOR \
     >"$HOME/xvnc.log" 2>&1 &
